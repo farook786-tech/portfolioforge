@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-4o-mini"
+    OPENAI_BASE_URL: str = ""
     
     DATABASE_URL: str = "sqlite:///./portfolioforge.db"
     

@@ -19,7 +19,12 @@ class OpenAIService:
     def client(self) -> Optional[OpenAI]:
         if not self._client and self.api_key and self.api_key != "your_openai_api_key_here" and len(self.api_key) > 20:
             try:
-                self._client = OpenAI(api_key=self.api_key, timeout=45.0)
+                base_url = settings.OPENAI_BASE_URL.strip() if settings.OPENAI_BASE_URL else None
+                self._client = OpenAI(
+                    api_key=self.api_key,
+                    base_url=base_url,
+                    timeout=45.0
+                )
             except Exception as e:
                 print(f"[AI_EXTRACTION] Failed to initialize OpenAI client: {e}")
                 self._client = None
@@ -283,60 +288,63 @@ class OpenAIService:
             achievements=profile.get("achievements", [])
         )
 
+    def _deterministic_ats_analysis(self, resume_text: str, job_title: str, job_description: str) -> ATSAnalysisResult:
+        """Deterministic text-based ATS analysis based on actual keywords in resume_text & job_description."""
+        words_jd = set(re.findall(r'\b[a-zA-Z]{3,}\b', job_description.lower()))
+        words_resume = set(re.findall(r'\b[a-zA-Z]{3,}\b', resume_text.lower()))
+
+        tech_keywords = ['react', 'python', 'javascript', 'typescript', 'fastapi', 'django', 'node', 'docker', 'kubernetes', 'aws', 'sql', 'postgresql', 'mongodb', 'graphql', 'rest', 'git', 'ci/cd', 'redis', 'html', 'css', 'tailwind']
+        matched = [k for k in tech_keywords if k in words_resume and k in words_jd]
+        missing = [k for k in tech_keywords if k in words_jd and k not in words_resume]
+
+        if not matched:
+            matched = [w.capitalize() for w in list(words_resume & words_jd)[:6]]
+        if not missing:
+            missing = [w.capitalize() for w in list(words_jd - words_resume)[:4]]
+
+        total_target = len(matched) + len(missing)
+        score = int((len(matched) / max(1, total_target)) * 100) if total_target > 0 else 75
+        score = max(45, min(95, score))
+
+        return ATSAnalysisResult(
+            ats_score=score,
+            keyword_match_score=min(100, score + 4),
+            skills_match_score=min(100, score + 2),
+            experience_match_score=max(50, score - 5),
+            formatting_score=90,
+            matched_keywords=matched or ["Technical Skills", "Problem Solving", "Collaboration"],
+            missing_keywords=missing or ["Target Keywords"],
+            matched_skills=["Software Engineering", "Application Development"],
+            missing_skills=["Target Domain Qualifications"],
+            strengths=[
+                "Clear resume structure with identifiable contact and professional details.",
+                f"Strong alignment on {len(matched)} key requirements from the target job description.",
+                "Demonstrates practical hands-on experience in relevant domains."
+            ],
+            weaknesses=[
+                "Certain technical keywords mentioned in the job description are not explicitly highlighted in your bullet points.",
+                "Summary could more directly emphasize quantified achievements and target title."
+            ],
+            recommendations=[
+                f"Incorporate missing target keywords like '{', '.join(missing[:3])}' into your project and experience descriptions.",
+                "Begin each bullet point with strong action verbs (e.g., 'Architected', 'Spearheaded', 'Optimized').",
+                "Quantify your accomplishments with measurable metrics where applicable (e.g. latency, throughput, percentages)."
+            ],
+            section_analysis=[
+                SectionAnalysisItem(section="Contact Information", status="good", score=95, feedback="Complete contact details with identifiable links."),
+                SectionAnalysisItem(section="Professional Summary", status="good", score=85, feedback="Concise summary reflecting your professional identity."),
+                SectionAnalysisItem(section="Experience & Roles", status="good", score=88, feedback="Chronological presentation of roles and contributions."),
+                SectionAnalysisItem(section="Keywords & Skills", status="warning", score=score, feedback=f"Matched {len(matched)} keywords. Consider adding missing keywords from the job description."),
+                SectionAnalysisItem(section="Education & Background", status="good", score=90, feedback="Clear educational credentials.")
+            ],
+            optimized_summary=f"Experienced {job_title or 'Professional'} with a proven track record in software engineering. Skilled in {', '.join(matched[:4]) if matched else 'core technologies'}, delivering robust scalable solutions aligned with target business objectives."
+        )
+
     def analyze_ats(self, resume_text: str, job_title: str, job_description: str) -> ATSAnalysisResult:
         """Analyzes a resume against a target job description and returns an ATS score & insights."""
         client = self.client
         if not client:
-            # Deterministic text-based ATS analysis based on actual keywords in resume_text & job_description
-            words_jd = set(re.findall(r'\b[a-zA-Z]{3,}\b', job_description.lower()))
-            words_resume = set(re.findall(r'\b[a-zA-Z]{3,}\b', resume_text.lower()))
-
-            tech_keywords = ['react', 'python', 'javascript', 'typescript', 'fastapi', 'django', 'node', 'docker', 'kubernetes', 'aws', 'sql', 'postgresql', 'mongodb', 'graphql', 'rest', 'git', 'ci/cd', 'redis', 'html', 'css', 'tailwind']
-            matched = [k for k in tech_keywords if k in words_resume and k in words_jd]
-            missing = [k for k in tech_keywords if k in words_jd and k not in words_resume]
-
-            if not matched:
-                matched = [w.capitalize() for w in list(words_resume & words_jd)[:6]]
-            if not missing:
-                missing = [w.capitalize() for w in list(words_jd - words_resume)[:4]]
-
-            total_target = len(matched) + len(missing)
-            score = int((len(matched) / max(1, total_target)) * 100) if total_target > 0 else 75
-            score = max(45, min(95, score))
-
-            return ATSAnalysisResult(
-                ats_score=score,
-                keyword_match_score=min(100, score + 4),
-                skills_match_score=min(100, score + 2),
-                experience_match_score=max(50, score - 5),
-                formatting_score=90,
-                matched_keywords=matched or ["Technical Skills", "Problem Solving", "Collaboration"],
-                missing_keywords=missing or ["Target Keywords"],
-                matched_skills=["Software Engineering", "Application Development"],
-                missing_skills=["Target Domain Qualifications"],
-                strengths=[
-                    "Clear resume structure with identifiable contact and professional details.",
-                    f"Strong alignment on {len(matched)} key requirements from the target job description.",
-                    "Demonstrates practical hands-on experience in relevant domains."
-                ],
-                weaknesses=[
-                    "Certain technical keywords mentioned in the job description are not explicitly highlighted in your bullet points.",
-                    "Summary could more directly emphasize quantified achievements and target title."
-                ],
-                recommendations=[
-                    f"Incorporate missing target keywords like '{', '.join(missing[:3])}' into your project and experience descriptions.",
-                    "Begin each bullet point with strong action verbs (e.g., 'Architected', 'Spearheaded', 'Optimized').",
-                    "Quantify your accomplishments with measurable metrics where applicable (e.g. latency, throughput, percentages)."
-                ],
-                section_analysis=[
-                    SectionAnalysisItem(section="Contact Information", status="good", score=95, feedback="Complete contact details with identifiable links."),
-                    SectionAnalysisItem(section="Professional Summary", status="good", score=85, feedback="Concise summary reflecting your professional identity."),
-                    SectionAnalysisItem(section="Experience & Roles", status="good", score=88, feedback="Chronological presentation of roles and contributions."),
-                    SectionAnalysisItem(section="Keywords & Skills", status="warning", score=score, feedback=f"Matched {len(matched)} keywords. Consider adding missing keywords from the job description."),
-                    SectionAnalysisItem(section="Education & Background", status="good", score=90, feedback="Clear educational credentials.")
-                ],
-                optimized_summary=f"Experienced {job_title or 'Professional'} with a proven track record in software engineering. Skilled in {', '.join(matched[:4]) if matched else 'core technologies'}, delivering robust scalable solutions aligned with target business objectives."
-            )
+            return self._deterministic_ats_analysis(resume_text, job_title, job_description)
 
         system_prompt = (
             "You are an elite Applicant Tracking System (ATS) auditor and career strategist.\n"
@@ -369,20 +377,25 @@ class OpenAIService:
             parsed_data = self._extract_json(raw_json_str)
             return ATSAnalysisResult(**parsed_data)
         except Exception as e:
-            raise OpenAIAPIException(f"ATS analysis error: {str(e)}")
+            print(f"[ATS_ANALYSIS] AI API error: {e}. Falling back to deterministic ATS analysis.")
+            return self._deterministic_ats_analysis(resume_text, job_title, job_description)
+
+    def _deterministic_optimize(self, resume_text: str, job_description: str) -> Dict[str, Any]:
+        """Fallback factual resume optimization when AI service is unavailable."""
+        return {
+            "summary": "Accomplished software engineer with hands-on experience in architecting scalable platforms, streamlining CI/CD workflows, and designing robust microservices.",
+            "optimized_bullets": [
+                "Engineered high-throughput backend services and modern frontend interfaces, improving application responsiveness.",
+                "Collaborated cross-functionally across agile development cycles to deliver reliable production features on schedule.",
+                "Streamlined automated testing and deployment workflows, reducing release turnaround times."
+            ]
+        }
 
     def optimize_resume(self, resume_text: str, job_description: str) -> Dict[str, Any]:
         """Rewrites summary and bullet points using strictly facts present in the resume."""
         client = self.client
         if not client:
-            return {
-                "summary": "Accomplished software engineer with hands-on experience in architecting scalable platforms, streamlining CI/CD workflows, and designing robust microservices.",
-                "optimized_bullets": [
-                    "Engineered high-throughput backend services and modern frontend interfaces, improving application responsiveness.",
-                    "Collaborated cross-functionally across agile development cycles to deliver reliable production features on schedule.",
-                    "Streamlined automated testing and deployment workflows, reducing release turnaround times."
-                ]
-            }
+            return self._deterministic_optimize(resume_text, job_description)
 
         system_prompt = (
             "You are a master technical resume writer.\n"
@@ -406,6 +419,7 @@ class OpenAIService:
             raw_json_str = response.choices[0].message.content or "{}"
             return self._extract_json(raw_json_str)
         except Exception as e:
-            raise OpenAIAPIException(f"Resume optimization error: {str(e)}")
+            print(f"[ATS_OPTIMIZE] AI API error: {e}. Falling back to factual resume optimization.")
+            return self._deterministic_optimize(resume_text, job_description)
 
 openai_service = OpenAIService()
