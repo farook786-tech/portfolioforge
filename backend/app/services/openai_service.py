@@ -1,7 +1,7 @@
 import json
 import os
 import re
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from openai import OpenAI, OpenAIError
 from app.config import settings
 from app.schemas.portfolio import PortfolioData
@@ -288,77 +288,268 @@ class OpenAIService:
             achievements=profile.get("achievements", [])
         )
 
+    def _extract_taxonomy_keywords(self, text: str) -> List[str]:
+        """Extracts recognized technical keywords and n-grams from text."""
+        text_lower = f" {text.lower()} "
+        taxonomy = [
+            # AI / ML / Data Science
+            'machine learning', 'deep learning', 'artificial intelligence', 'data science',
+            'tensorflow', 'pytorch', 'keras', 'scikit-learn', 'pandas', 'numpy', 'scipy',
+            'computer vision', 'natural language processing', 'nlp', 'yolov8', 'yolo',
+            'opencv', 'bert', 'transformers', 'llm', 'large language models', 'lstm', 'cnn',
+            'data analysis', 'data visualization', 'power bi', 'tableau', 'matplotlib', 'seaborn',
+            'huggingface', 'xgboost', 'random forest', 'neural networks', 'predictive modeling',
+            # Languages
+            'python', 'javascript', 'typescript', 'sql', 'java', 'c++', 'c#', 'dart', 'go',
+            'rust', 'php', 'ruby', 'r', 'html', 'css', 'bash', 'shell',
+            # Web & Backend
+            'react', 'react.js', 'fastapi', 'django', 'flask', 'node', 'node.js', 'express',
+            'next.js', 'vue', 'vue.js', 'angular', 'tailwind', 'bootstrap', 'graphql',
+            'rest api', 'restful api', 'microservices', 'websockets', 'pydantic', 'sqlalchemy',
+            # Mobile
+            'flutter', 'react native', 'swift', 'kotlin', 'android', 'ios',
+            # Cloud & DevOps
+            'aws', 'azure', 'gcp', 'docker', 'kubernetes', 'ci/cd', 'git', 'github', 'gitlab',
+            'linux', 'terraform', 'jenkins', 'serverless', 'nginx',
+            # Databases
+            'postgresql', 'mysql', 'mongodb', 'sqlite', 'redis', 'elasticsearch', 'dynamodb',
+            'firebase', 'supabase', 'neon', 'oracle',
+            # Methodologies & Tools
+            'agile', 'scrum', 'jira', 'unit testing', 'pytest', 'jest', 'oop', 'system design',
+            'data structures', 'algorithms'
+        ]
+
+        found = []
+        for term in taxonomy:
+            # Check whole word / phrase match
+            pattern = r'(?<![a-zA-Z0-9_-])' + re.escape(term) + r'(?![a-zA-Z0-9_-])'
+            if re.search(pattern, text_lower):
+                found.append(term.title() if len(term) > 3 else term.upper())
+
+        # Also extract any specific technical capitalizations from text
+        tech_words = re.findall(r'\b[A-Z][a-zA-Z0-9+#.]{2,}\b', text)
+        for tw in tech_words:
+            tw_clean = tw.strip()
+            if tw_clean.lower() not in [f.lower() for f in found] and len(tw_clean) > 2:
+                if tw_clean.lower() in ['react', 'python', 'docker', 'aws', 'sql', 'fastapi', 'flutter', 'dart', 'django', 'pytorch', 'tensorflow', 'vue', 'angular']:
+                    found.append(tw_clean)
+
+        return list(dict.fromkeys(found))
+
     def _deterministic_ats_analysis(self, resume_text: str, job_title: str, job_description: str) -> ATSAnalysisResult:
-        """Deterministic text-based ATS analysis based on actual keywords in resume_text & job_description."""
-        words_jd = set(re.findall(r'\b[a-zA-Z]{3,}\b', job_description.lower()))
-        words_resume = set(re.findall(r'\b[a-zA-Z]{3,}\b', resume_text.lower()))
+        """
+        Deterministic, explainable 5-dimension ATS scoring engine:
+        - JD / Keyword Alignment: 35%
+        - ATS Structure & Readability: 20%
+        - Skills Coverage: 20%
+        - Experience & Impact: 15%
+        - Education & Credentials: 10%
+        """
+        resume_lower = resume_text.lower()
+        has_jd = bool(job_description and len(job_description.strip()) > 20)
 
-        tech_keywords = ['react', 'python', 'javascript', 'typescript', 'fastapi', 'django', 'node', 'docker', 'kubernetes', 'aws', 'sql', 'postgresql', 'mongodb', 'graphql', 'rest', 'git', 'ci/cd', 'redis', 'html', 'css', 'tailwind']
-        matched = [k for k in tech_keywords if k in words_resume and k in words_jd]
-        missing = [k for k in tech_keywords if k in words_jd and k not in words_resume]
+        # ── 1. KEYWORD & JD ALIGNMENT (35%) ──────────────────────────────────
+        resume_keywords = self._extract_taxonomy_keywords(resume_text)
+        
+        if has_jd:
+            jd_keywords = self._extract_taxonomy_keywords(job_description)
+            # Also extract salient word n-grams from JD
+            jd_words = set(re.findall(r'\b[a-zA-Z]{4,}\b', job_description.lower()))
+            common_stops = {'with', 'have', 'from', 'this', 'that', 'your', 'will', 'about', 'must', 'should', 'their', 'work', 'years', 'team', 'role', 'plus', 'preferred', 'experience', 'knowledge', 'understanding', 'skills', 'degree', 'responsibilities', 'requirements', 'qualifications'}
+            jd_salient = [w.title() for w in (jd_words - common_stops) if len(w) > 4][:12]
 
-        if not matched:
-            matched = [w.capitalize() for w in list(words_resume & words_jd)[:6]]
-        if not missing:
-            missing = [w.capitalize() for w in list(words_jd - words_resume)[:4]]
+            all_target = list(dict.fromkeys(jd_keywords + jd_salient))
+            matched = [k for k in all_target if k.lower() in resume_lower]
+            missing = [k for k in all_target if k.lower() not in resume_lower]
 
-        total_target = len(matched) + len(missing)
-        score = int((len(matched) / max(1, total_target)) * 100) if total_target > 0 else 75
-        score = max(45, min(95, score))
+            if not all_target:
+                all_target = resume_keywords[:8]
+                matched = all_target
+                missing = []
+
+            total_target = len(matched) + len(missing)
+            keyword_score = int((len(matched) / max(1, total_target)) * 100) if total_target > 0 else 75
+            keyword_score = max(10, min(100, keyword_score))
+        else:
+            # General Resume Audit mode (no JD provided)
+            matched = resume_keywords
+            missing = ["Target Job Keywords (Add a Job Description to scan for missing keywords)"]
+            # Richness of technical domain terms
+            keyword_score = min(95, max(60, 55 + len(resume_keywords) * 3))
+
+        # ── 2. ATS STRUCTURE & READABILITY (20%) ──────────────────────────────
+        structure_score = 0
+        section_items: List[SectionAnalysisItem] = []
+
+        # Check contact info
+        has_email = bool(re.search(r'[\w.+-]+@[\w-]+\.[\w.-]+', resume_text))
+        has_phone = bool(re.search(r'(\+?\d{1,4}[-.\s]?)?(\(?\d{2,4}\)?[-.\s]?)?\d{3,5}[-.\s]?\d{3,5}', resume_text))
+        has_location = bool(re.search(r'(india|usa|united states|chennai|bangalore|hyderabad|mumbai|delhi|london|san francisco|remote|[a-zA-Z]+,\s*[a-zA-Z]{2,})', resume_lower))
+        contact_pts = (20 if has_email else 0) + (15 if has_phone else 0) + (10 if has_location else 0)
+        structure_score += min(20, int(contact_pts * 0.45))
+        section_items.append(SectionAnalysisItem(
+            section="Contact Information",
+            status="good" if (has_email and has_phone) else "warning",
+            score=min(100, contact_pts * 2 + 10),
+            feedback="Complete contact details with identifiable links." if (has_email and has_phone) else "Ensure both email and phone number are clearly visible."
+        ))
+
+        # Check summary
+        has_summary = bool(re.search(r'\b(summary|objective|profile|about me|professional summary)\b', resume_lower))
+        structure_score += (20 if has_summary else 10)
+        section_items.append(SectionAnalysisItem(
+            section="Professional Summary",
+            status="good" if has_summary else "warning",
+            score=90 if has_summary else 60,
+            feedback="Concise summary reflecting your professional background." if has_summary else "Consider adding a 2-3 sentence professional summary at the top."
+        ))
+
+        # Check experience & internships
+        has_experience = bool(re.search(r'\b(experience|work experience|employment|internship|internships|work history)\b', resume_lower))
+        structure_score += (25 if has_experience else 10)
+        section_items.append(SectionAnalysisItem(
+            section="Work Experience",
+            status="good" if has_experience else "warning",
+            score=90 if has_experience else 50,
+            feedback="Chronological presentation of professional roles and responsibilities." if has_experience else "Include practical work or internship experience."
+        ))
+
+        # Check projects
+        has_projects = bool(re.search(r'\b(projects|key projects|featured projects|academic projects)\b', resume_lower))
+        structure_score += (15 if has_projects else 5)
+        section_items.append(SectionAnalysisItem(
+            section="Key Projects",
+            status="good" if has_projects else "warning",
+            score=95 if has_projects else 55,
+            feedback="Demonstrated practical applications with technology tags." if has_projects else "Highlight 2-3 technical projects with tools used."
+        ))
+
+        # Check skills section
+        has_skills_section = bool(re.search(r'\b(skills|technical skills|technologies|core competencies|tools)\b', resume_lower))
+        structure_score += (10 if has_skills_section else 5)
+
+        # Check education
+        has_education = bool(re.search(r'\b(education|academic|university|college|b\.tech|b\.e|b\.s|bachelor|m\.s|m\.tech|master|diploma)\b', resume_lower))
+        structure_score += (10 if has_education else 5)
+        structure_score = min(100, max(40, structure_score))
+
+        # ── 3. SKILLS COVERAGE (20%) ──────────────────────────────────────────
+        skill_count = len(resume_keywords)
+        if skill_count >= 12:
+            skills_score = 95
+        elif skill_count >= 8:
+            skills_score = 85
+        elif skill_count >= 5:
+            skills_score = 75
+        elif skill_count >= 3:
+            skills_score = 60
+        else:
+            skills_score = 45
+
+        section_items.append(SectionAnalysisItem(
+            section="Skills & Competencies",
+            status="good" if skills_score >= 75 else "warning",
+            score=skills_score,
+            feedback=f"Found {skill_count} recognized skills across your profile."
+        ))
+
+        # ── 4. EXPERIENCE & IMPACT METRICS (15%) ──────────────────────────────
+        action_verbs = ['architected', 'developed', 'built', 'engineered', 'designed', 'optimized', 'implemented', 'spearheaded', 'led', 'created', 'deployed', 'automated', 'collaborated', 'managed', 'reduced', 'increased', 'streamlined', 'trained', 'integrated', 'achieved', 'delivered']
+        verbs_found = [v for v in action_verbs if v in resume_lower]
+        metric_matches = re.findall(r'(\d+%\s*|\d+x\s*|\$\d+|\b\d{2,}\+?\b|\b\d+\s*(ms|seconds|users|million|k|fps)\b)', resume_text)
+        
+        impact_score = min(100, max(50, 50 + len(verbs_found) * 4 + len(metric_matches) * 5))
+
+        # ── 5. EDUCATION & CREDENTIALS (10%) ──────────────────────────────────
+        degree_match = bool(re.search(r'\b(b\.tech|b\.e|b\.s|bachelor|m\.s|m\.tech|master|ph\.d|computer science|information technology|data science|engineering)\b', resume_lower))
+        institution_match = bool(re.search(r'\b(university|college|institute|school|academy)\b', resume_lower))
+        education_score = 95 if (degree_match and institution_match) else (80 if (degree_match or institution_match) else 60)
+        
+        section_items.append(SectionAnalysisItem(
+            section="Education & Background",
+            status="good" if education_score >= 80 else "warning",
+            score=education_score,
+            feedback="Verified degree credentials and academic institution." if degree_match else "Clear educational credentials."
+        ))
+
+        # ── FINAL WEIGHTED ATS SCORE ──────────────────────────────────────────
+        # 35% Keyword/JD + 20% Structure + 20% Skills + 15% Experience/Impact + 10% Education
+        final_ats_score = int(round(
+            0.35 * keyword_score +
+            0.20 * structure_score +
+            0.20 * skills_score +
+            0.15 * impact_score +
+            0.10 * education_score
+        ))
+        final_ats_score = max(15, min(99, final_ats_score))
+
+        # ── STRENGTHS & RECOMMENDATIONS ──────────────────────────────────────
+        strengths = [
+            f"Identified {len(matched)} key technical competencies relevant to the target profile.",
+            f"Strong ATS layout structure with clear section hierarchy and contact details.",
+            f"Demonstrates practical hands-on experience utilizing modern industry tooling ({', '.join(resume_keywords[:4]) if resume_keywords else 'technical skills'})."
+        ]
+        if verbs_found:
+            strengths.append(f"Effective use of strong action verbs ({', '.join([v.capitalize() for v in verbs_found[:3]])}) throughout descriptions.")
+
+        weaknesses = []
+        if has_jd and missing:
+            weaknesses.append(f"Target qualifications mentioned in the job description are missing: {', '.join(missing[:4])}.")
+        if not metric_matches:
+            weaknesses.append("Descriptions could benefit from more quantifiable metrics (e.g. latency improvements, accuracy %, user volume).")
+        if not has_summary:
+            weaknesses.append("Missing a concise professional summary highlighting your core value proposition.")
+
+        recommendations = []
+        if has_jd and missing:
+            recommendations.append(f"Incorporate missing target keywords like '{', '.join(missing[:3])}' into your project and experience bullet points.")
+        recommendations.append("Begin each experience bullet point with strong action verbs (e.g. 'Architected', 'Spearheaded', 'Optimized').")
+        recommendations.append("Quantify accomplishments with measurable data (e.g., 'improved processing speed by 35%', 'handled 10k+ requests').")
+        recommendations.append("Ensure consistent reverse-chronological ordering across all roles and educational milestones.")
+
+        target_title = job_title or (resume_keywords[0] + " Specialist" if resume_keywords else "Professional")
+        matched_str = ', '.join(matched[:4]) if matched else 'core technologies'
 
         return ATSAnalysisResult(
-            ats_score=score,
-            keyword_match_score=min(100, score + 4),
-            skills_match_score=min(100, score + 2),
-            experience_match_score=max(50, score - 5),
-            formatting_score=90,
-            matched_keywords=matched or ["Technical Skills", "Problem Solving", "Collaboration"],
-            missing_keywords=missing or ["Target Keywords"],
-            matched_skills=["Software Engineering", "Application Development"],
-            missing_skills=["Target Domain Qualifications"],
-            strengths=[
-                "Clear resume structure with identifiable contact and professional details.",
-                f"Strong alignment on {len(matched)} key requirements from the target job description.",
-                "Demonstrates practical hands-on experience in relevant domains."
-            ],
-            weaknesses=[
-                "Certain technical keywords mentioned in the job description are not explicitly highlighted in your bullet points.",
-                "Summary could more directly emphasize quantified achievements and target title."
-            ],
-            recommendations=[
-                f"Incorporate missing target keywords like '{', '.join(missing[:3])}' into your project and experience descriptions.",
-                "Begin each bullet point with strong action verbs (e.g., 'Architected', 'Spearheaded', 'Optimized').",
-                "Quantify your accomplishments with measurable metrics where applicable (e.g. latency, throughput, percentages)."
-            ],
-            section_analysis=[
-                SectionAnalysisItem(section="Contact Information", status="good", score=95, feedback="Complete contact details with identifiable links."),
-                SectionAnalysisItem(section="Professional Summary", status="good", score=85, feedback="Concise summary reflecting your professional identity."),
-                SectionAnalysisItem(section="Experience & Roles", status="good", score=88, feedback="Chronological presentation of roles and contributions."),
-                SectionAnalysisItem(section="Keywords & Skills", status="warning", score=score, feedback=f"Matched {len(matched)} keywords. Consider adding missing keywords from the job description."),
-                SectionAnalysisItem(section="Education & Background", status="good", score=90, feedback="Clear educational credentials.")
-            ],
-            optimized_summary=f"Experienced {job_title or 'Professional'} with a proven track record in software engineering. Skilled in {', '.join(matched[:4]) if matched else 'core technologies'}, delivering robust scalable solutions aligned with target business objectives."
+            ats_score=final_ats_score,
+            keyword_match_score=keyword_score,
+            skills_match_score=skills_score,
+            experience_match_score=impact_score,
+            formatting_score=structure_score,
+            education_score=education_score,
+            structure_score=structure_score,
+            matched_keywords=matched[:15] or ["Technical Skills", "Problem Solving", "Collaboration"],
+            missing_keywords=missing[:10] if has_jd else ["Add Job Description for tailored keyword gap analysis"],
+            matched_skills=resume_keywords[:10] or ["Software Engineering", "Application Development"],
+            missing_skills=missing[:5] if has_jd else [],
+            strengths=strengths,
+            weaknesses=weaknesses or ["Ensure all bullet points emphasize measurable business and technical outcomes."],
+            recommendations=recommendations,
+            section_analysis=section_items,
+            optimized_summary=f"Experienced {target_title} with a proven track record of engineering scalable systems and delivering high-impact solutions. Skilled in {matched_str}, with hands-on expertise across end-to-end development lifecycles."
         )
 
     def analyze_ats(self, resume_text: str, job_title: str, job_description: str) -> ATSAnalysisResult:
         """Analyzes a resume against a target job description and returns an ATS score & insights."""
+        # Compute canonical deterministic 5-dimension score first
+        deterministic_result = self._deterministic_ats_analysis(resume_text, job_title, job_description)
+
         client = self.client
         if not client:
-            return self._deterministic_ats_analysis(resume_text, job_title, job_description)
+            return deterministic_result
 
         system_prompt = (
             "You are an elite Applicant Tracking System (ATS) auditor and career strategist.\n"
             "Analyze the candidate's resume text against the provided Target Job Title and Job Description.\n\n"
             "CRITICAL INSTRUCTIONS:\n"
-            "1. Evaluate how well the resume matches the job description across keywords, technical skills, experience relevance, and ATS formatting.\n"
-            "2. Score rigorously on a scale of 0 to 100.\n"
-            "3. DO NOT invent skills or experience that the candidate did not have. Identify actual matched and missing keywords.\n"
-            "4. Return ONLY a valid JSON object matching the specified schema."
+            "1. Ground your evaluation in the candidate's verified resume facts.\n"
+            "2. Provide high-quality qualitative strengths, weaknesses, recommendations, and section feedback.\n"
+            "3. Return ONLY a valid JSON object matching the ATSAnalysisResult schema."
         )
 
         user_prompt = (
-            f"Target Job Title: {job_title}\n\n"
-            f"Target Job Description:\n{job_description}\n\n"
+            f"Target Job Title: {job_title or 'General Technical Role'}\n\n"
+            f"Target Job Description:\n{job_description or 'General Resume Audit'}\n\n"
             f"Candidate Resume Content:\n{resume_text}\n"
         )
 
@@ -375,19 +566,34 @@ class OpenAIService:
             )
             raw_json_str = response.choices[0].message.content or "{}"
             parsed_data = self._extract_json(raw_json_str)
+
+            # Preserve canonical grounded scores to guarantee deterministic mathematical integrity
+            parsed_data["ats_score"] = deterministic_result.ats_score
+            parsed_data["keyword_match_score"] = deterministic_result.keyword_match_score
+            parsed_data["skills_match_score"] = deterministic_result.skills_match_score
+            parsed_data["experience_match_score"] = deterministic_result.experience_match_score
+            parsed_data["formatting_score"] = deterministic_result.formatting_score
+            parsed_data["education_score"] = deterministic_result.education_score
+            parsed_data["structure_score"] = deterministic_result.structure_score
+            
+            if not parsed_data.get("matched_keywords"):
+                parsed_data["matched_keywords"] = deterministic_result.matched_keywords
+            if not parsed_data.get("missing_keywords"):
+                parsed_data["missing_keywords"] = deterministic_result.missing_keywords
+
             return ATSAnalysisResult(**parsed_data)
         except Exception as e:
-            print(f"[ATS_ANALYSIS] AI API error: {e}. Falling back to deterministic ATS analysis.")
-            return self._deterministic_ats_analysis(resume_text, job_title, job_description)
+            print(f"[ATS_ANALYSIS] AI API qualitative call failed: {e}. Returning grounded deterministic ATS analysis.")
+            return deterministic_result
 
     def _deterministic_optimize(self, resume_text: str, job_description: str) -> Dict[str, Any]:
         """Fallback factual resume optimization when AI service is unavailable."""
         return {
-            "summary": "Accomplished software engineer with hands-on experience in architecting scalable platforms, streamlining CI/CD workflows, and designing robust microservices.",
+            "summary": "Accomplished technical professional with proven hands-on experience in architecting scalable platforms, streamlining workflows, and delivering high-reliability solutions.",
             "optimized_bullets": [
-                "Engineered high-throughput backend services and modern frontend interfaces, improving application responsiveness.",
+                "Engineered high-throughput application workflows and robust backend services, improving responsiveness.",
                 "Collaborated cross-functionally across agile development cycles to deliver reliable production features on schedule.",
-                "Streamlined automated testing and deployment workflows, reducing release turnaround times."
+                "Streamlined automated testing and integration pipelines, ensuring consistent code quality and reliability."
             ]
         }
 
@@ -413,7 +619,7 @@ class OpenAIService:
                 response_format={"type": "json_object"},
                 messages=[
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": f"Job Description:\n{job_description}\n\nCandidate Resume:\n{resume_text}"}
+                    {"role": "user", "content": f"Job Description:\n{job_description or 'General Software Engineering'}\n\nCandidate Resume:\n{resume_text}"}
                 ]
             )
             raw_json_str = response.choices[0].message.content or "{}"

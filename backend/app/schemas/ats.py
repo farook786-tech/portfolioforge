@@ -14,6 +14,8 @@ class ATSAnalysisResult(BaseModel):
     skills_match_score: int = Field(default=0, ge=0, le=100)
     experience_match_score: int = Field(default=0, ge=0, le=100)
     formatting_score: int = Field(default=0, ge=0, le=100)
+    education_score: int = Field(default=0, ge=0, le=100)
+    structure_score: int = Field(default=0, ge=0, le=100)
     matched_keywords: List[str] = Field(default_factory=list)
     missing_keywords: List[str] = Field(default_factory=list)
     matched_skills: List[str] = Field(default_factory=list)
@@ -27,7 +29,7 @@ class ATSAnalysisResult(BaseModel):
 class ATSAnalyzeRequest(BaseModel):
     resume_text: str
     job_title: Optional[str] = ""
-    job_description: str
+    job_description: Optional[str] = ""
 
 class ATSAnalyzeResponse(BaseModel):
     success: bool = True
@@ -36,7 +38,7 @@ class ATSAnalyzeResponse(BaseModel):
 
 class ATSOptimizeRequest(BaseModel):
     resume_text: str
-    job_description: str
+    job_description: Optional[str] = ""
 
 class ATSOptimizeResponse(BaseModel):
     success: bool = True

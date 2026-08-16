@@ -63,11 +63,7 @@ export default function ATSChecker() {
     e.preventDefault();
 
     if (!resumeText.trim()) {
-      toast.error('Please upload or paste your resume text.');
-      return;
-    }
-    if (!jobDescription.trim()) {
-      toast.error('Please paste the target job description.');
+      toast.error('Please upload or paste your resume text before running scan.');
       return;
     }
 
@@ -76,7 +72,11 @@ export default function ATSChecker() {
       const res = await atsService.analyzeATS(resumeText, jobTitle, jobDescription);
       if (res.success && res.analysis) {
         setAnalysisResult(res.analysis);
-        toast.success('ATS scan complete!');
+        if (jobDescription.trim()) {
+          toast.success('ATS job-match scan complete!');
+        } else {
+          toast.success('General ATS Resume Audit complete!');
+        }
       }
     } catch (err) {
       console.error(err);
@@ -88,8 +88,8 @@ export default function ATSChecker() {
 
   // Run Zero-Hallucination Optimization
   const handleOptimize = async () => {
-    if (!resumeText.trim() || !jobDescription.trim()) {
-      toast.error('Resume and job description are required for optimization.');
+    if (!resumeText.trim()) {
+      toast.error('Please upload or paste your resume text first.');
       return;
     }
 
@@ -122,7 +122,7 @@ export default function ATSChecker() {
         isOpen={isAnalyzing}
         title="Running ATS Audit"
         stages={[
-          'Auditing resume against target job description...',
+          'Auditing resume structure & contact readability...',
           'Matching technical keywords & skills taxonomy...',
           'Evaluating ATS format readability & score...',
           'Detecting missing high-impact qualifications...',
@@ -150,7 +150,7 @@ export default function ATSChecker() {
           ATS Resume Checker & Optimizer
         </h1>
         <p className="text-xs sm:text-sm text-[#6E6E82]">
-          Scan your resume against any job description to discover matched keywords, uncover missing skills, and optimize your score before applying.
+          Scan your resume to discover matched keywords, uncover missing skills, and optimize your ATS score before applying.
         </p>
       </div>
 
@@ -191,7 +191,7 @@ export default function ATSChecker() {
             />
             {uploadedFileName && (
               <div className="text-[11px] text-emerald-400 flex items-center gap-1">
-                <CheckCircle2 className="w-3 h-3" /> Loaded: {uploadedFileName}
+                <CheckCircle2 className="w-3 h-3" /> Loaded: {uploadedFileName} ({resumeText.length} characters)
               </div>
             )}
           </div>
@@ -200,11 +200,11 @@ export default function ATSChecker() {
           <div className="space-y-3">
             <div>
               <label className="block text-xs uppercase font-bold text-[#6E6E82] tracking-wider mb-1.5">
-                2. Target Job Title
+                2. Target Job Title (Optional)
               </label>
               <input
                 className="form-input text-xs"
-                placeholder="e.g. Senior Full-Stack Engineer"
+                placeholder="e.g. Senior Software Engineer"
                 value={jobTitle}
                 onChange={(e) => setJobTitle(e.target.value)}
               />
@@ -212,15 +212,14 @@ export default function ATSChecker() {
 
             <div>
               <label className="block text-xs uppercase font-bold text-[#6E6E82] tracking-wider mb-1.5">
-                3. Target Job Description
+                3. Target Job Description (Optional)
               </label>
               <textarea
                 className="form-input font-mono text-xs leading-relaxed"
                 rows={6}
-                placeholder="Paste the requirements, responsibilities, and qualifications from the job posting..."
+                placeholder="(Optional) Paste job requirements for tailored keyword gap analysis, or leave blank for a General Resume Quality Audit..."
                 value={jobDescription}
                 onChange={(e) => setJobDescription(e.target.value)}
-                required
               />
             </div>
           </div>
@@ -229,7 +228,7 @@ export default function ATSChecker() {
         <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-[#28283A]">
           <div className="flex items-center gap-2 text-xs text-[#6E6E82]">
             <ShieldCheck className="w-4 h-4 text-emerald-400" />
-            <span>Strict Zero-Hallucination &bull; Powered by OpenAI</span>
+            <span>Strict Zero-Hallucination &bull; Grounded Deterministic Scoring</span>
           </div>
 
           <button
@@ -238,7 +237,7 @@ export default function ATSChecker() {
             className="btn-primary !py-2.5 !px-6 text-xs flex items-center gap-2 shadow-lg shadow-orange-500/20"
           >
             <Sparkles className="w-4 h-4" />
-            <span>{isAnalyzing ? 'Scanning...' : 'Scan & Audit Resume'}</span>
+            <span>{isAnalyzing ? 'Scanning...' : 'Scan Resume'}</span>
           </button>
         </div>
       </form>

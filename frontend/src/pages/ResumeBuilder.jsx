@@ -75,26 +75,72 @@ export default function ResumeBuilder() {
 
     const htmlContent = `
       <!DOCTYPE html>
-      <html>
+      <html lang="en">
       <head>
         <meta charset="utf-8">
         <title>${resumeData.name} - Resume</title>
-        <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
         <style>
           * { margin: 0; padding: 0; box-sizing: border-box; }
-          body {
-            font-family: 'DM Sans', Arial, sans-serif;
-            color: #111;
-            padding: 36px 40px;
-            max-width: 800px;
-            margin: 0 auto;
-            font-size: 11.5px;
+          html, body {
+            font-family: 'DM Sans', Arial, Helvetica, sans-serif;
+            color: #111827;
+            background: #ffffff;
+            font-size: 11px;
             line-height: 1.5;
           }
-          h1, h2 { font-family: 'Space Grotesk', Arial, sans-serif; }
+          body {
+            padding: 24px 32px;
+            max-width: 800px;
+            margin: 0 auto;
+          }
+          a { color: inherit; text-decoration: none; }
+          
+          /* Header */
+          .resume-header { border-bottom: 1.5px solid #111; padding-bottom: 10px; margin-bottom: 14px; text-align: left; }
+          .resume-name { font-size: 22px; font-weight: 700; line-height: 1.2; color: #111; margin-bottom: 2px; }
+          .resume-title { font-size: 13px; font-weight: 600; color: #374151; margin-bottom: 6px; }
+          .resume-contact { font-size: 10.5px; color: #4b5563; display: flex; flex-wrap: wrap; column-gap: 10px; row-gap: 4px; align-items: center; line-height: 1.5; }
+          .resume-contact-item { display: inline-flex; align-items: center; }
+          .resume-contact-sep { margin-left: 10px; color: #9ca3af; }
+          .resume-contact a { color: #111; text-decoration: none; word-break: break-word; overflow-wrap: anywhere; }
+          
+          /* Sections */
+          .resume-section { margin-bottom: 14px; }
+          .resume-section-title {
+            font-size: 11.5px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #111;
+            border-bottom: 1px solid #333;
+            padding-bottom: 2px;
+            margin-bottom: 8px;
+          }
+          .resume-summary { font-size: 11px; color: #1f2937; line-height: 1.55; text-align: justify; }
+          .resume-skills { font-size: 11px; color: #1f2937; line-height: 1.55; }
+          
+          /* Items */
+          .resume-item { margin-bottom: 10px; page-break-inside: avoid; break-inside: avoid; }
+          .resume-item:last-child { margin-bottom: 0; }
+          .resume-item-header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px; }
+          .resume-item-title { font-size: 11.5px; font-weight: 700; color: #111; }
+          .resume-item-date { font-size: 10.5px; font-weight: 500; color: #4b5563; white-space: nowrap; }
+          .resume-item-sub { font-size: 10.5px; font-style: italic; color: #374151; margin-bottom: 3px; }
+          .resume-item-desc { font-size: 10.5px; color: #1f2937; line-height: 1.5; margin-bottom: 4px; }
+          .resume-bullets { margin-left: 18px; margin-top: 3px; }
+          .resume-bullets li { font-size: 10.5px; color: #1f2937; line-height: 1.45; margin-bottom: 2px; }
+          .resume-languages { font-size: 11px; color: #1f2937; }
+
           @media print {
-            body { padding: 12px 16px; }
-            @page { margin: 0.5in; size: letter portrait; }
+            body { padding: 0; margin: 0; max-width: 100%; }
+            @page {
+              size: letter portrait;
+              margin: 0.45in;
+            }
+            .resume-item { page-break-inside: avoid; break-inside: avoid; }
           }
         </style>
       </head>
@@ -317,13 +363,25 @@ export default function ResumeBuilder() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-[#6E6E82] mb-1">LinkedIn URL</label>
-                  <input
-                    className="form-input text-xs"
-                    value={resumeData.linkedin || ''}
-                    onChange={(e) => handlePersonalChange('linkedin', e.target.value)}
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-[#6E6E82] mb-1">LinkedIn URL</label>
+                    <input
+                      className="form-input text-xs"
+                      placeholder="e.g. linkedin.com/in/jordanlee"
+                      value={resumeData.linkedin || ''}
+                      onChange={(e) => handlePersonalChange('linkedin', e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-[#6E6E82] mb-1">GitHub URL</label>
+                    <input
+                      className="form-input text-xs"
+                      placeholder="e.g. github.com/jordanlee"
+                      value={resumeData.github || ''}
+                      onChange={(e) => handlePersonalChange('github', e.target.value)}
+                    />
+                  </div>
                 </div>
               </div>
             )}

@@ -20,7 +20,7 @@ export async function downloadResumeDocx(resumeData) {
 function clientFallbackDocx(data) {
   const name = data.name || 'Resume';
   const title = data.title || '';
-  const contact = [data.email, data.phone, data.location, data.website, data.linkedin].filter(Boolean).join(' | ');
+  const contact = [data.email, data.phone, data.location, data.website, data.linkedin, data.github].filter(Boolean).join(' | ');
 
   const expHtml = (data.experience || []).map(e => `
     <p style="margin-top:8pt;margin-bottom:2pt"><strong>${e.role || ''}</strong> — <em>${e.company || ''}</em> (${e.startDate || ''} - ${e.endDate || ''})</p>
