@@ -203,35 +203,35 @@ export default function ResumeBuilder() {
   };
 
   return (
-    <div className="h-[calc(100vh-4rem)] flex flex-col overflow-hidden">
+    <div className="min-h-[calc(100vh-4rem)] lg:h-[calc(100vh-4rem)] flex flex-col overflow-y-auto lg:overflow-hidden">
       {/* Hidden print iframe */}
       <iframe ref={printFrameRef} className="hidden" title="Print Frame" />
 
       {/* Top Header Bar */}
-      <div className="h-14 border-b border-[#28283A] bg-[#0E0E12] px-4 sm:px-6 flex items-center justify-between flex-shrink-0 z-20">
-        <div className="flex items-center gap-3">
+      <div className="h-14 border-b border-[#28283A] bg-[#0E0E12] px-3 sm:px-6 flex items-center justify-between flex-shrink-0 z-20 gap-2">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <Link
             to="/"
-            className="flex items-center gap-1.5 text-xs text-[#6E6E82] hover:text-white transition-colors"
+            className="flex items-center gap-1.5 text-xs text-[#6E6E82] hover:text-white transition-colors flex-shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Home</span>
           </Link>
           <span className="text-[#28283A]">|</span>
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded-lg bg-emerald-500/20 flex items-center justify-center text-emerald-400">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-6 h-6 rounded-lg bg-emerald-500/20 flex items-center justify-center text-emerald-400 flex-shrink-0">
               <FileText className="w-3.5 h-3.5" />
             </div>
-            <h1 className="font-display font-bold text-xs sm:text-sm text-white">ATS Resume Maker</h1>
+            <h1 className="font-display font-bold text-xs sm:text-sm text-white truncate">ATS Resume Maker</h1>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
           <button
             type="button"
             onClick={handleSaveResume}
             disabled={isSaving}
-            className="btn-secondary text-xs !py-1.5 !px-3 flex items-center gap-1.5"
+            className="btn-secondary text-xs !py-1.5 !px-2.5 sm:!px-3 flex items-center gap-1"
           >
             <Save className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">{isSaving ? 'Saving...' : 'Save'}</span>
@@ -240,7 +240,7 @@ export default function ResumeBuilder() {
             type="button"
             onClick={handleExportDOCX}
             disabled={isExportingDocx}
-            className="btn-secondary text-xs !py-1.5 !px-3 flex items-center gap-1.5"
+            className="btn-secondary text-xs !py-1.5 !px-2.5 sm:!px-3 flex items-center gap-1"
           >
             <FileCode className="w-3.5 h-3.5 text-blue-400" />
             <span>DOCX</span>
@@ -248,7 +248,7 @@ export default function ResumeBuilder() {
           <button
             type="button"
             onClick={handleExportPDF}
-            className="btn-primary text-xs !py-1.5 !px-3 flex items-center gap-1.5"
+            className="btn-primary text-xs !py-1.5 !px-2.5 sm:!px-3 flex items-center gap-1"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>Export PDF</span>
@@ -257,9 +257,9 @@ export default function ResumeBuilder() {
       </div>
 
       {/* Dual Pane Layout */}
-      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
+      <div className="flex-1 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
         {/* Left Pane: Editor */}
-        <div className="w-full lg:w-[480px] xl:w-[540px] flex-shrink-0 border-r border-[#28283A] bg-[#0E0E12] flex flex-col overflow-hidden">
+        <div className="w-full lg:w-[480px] xl:w-[540px] flex-shrink-0 border-b lg:border-b-0 lg:border-r border-[#28283A] bg-[#0E0E12] flex flex-col">
           {/* Tab Bar */}
           <div className="flex border-b border-[#28283A] bg-[#16161C]/50 px-3 overflow-x-auto text-xs font-semibold">
             {[

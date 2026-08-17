@@ -48,11 +48,13 @@ export default function ATSChecker() {
       const res = await resumeService.parseResumeFile(file);
       if (res.success && res.text) {
         setResumeText(res.text);
-        toast.success(`Loaded ${file.name}`);
+        toast.success(`Successfully loaded ${file.name} (${res.characters || res.text.length} characters)`);
+      } else {
+        throw new Error(res.message || 'Unable to extract text from this resume file.');
       }
     } catch (err) {
-      console.error(err);
-      toast.error(err.message || 'Failed to parse resume.');
+      console.error('[ATS_RESUME_PARSE_ERROR]', err);
+      toast.error(err.message || 'Failed to parse resume file. Please upload a text-based PDF, DOCX, or TXT file.');
     } finally {
       setIsParsing(false);
     }
@@ -60,10 +62,10 @@ export default function ATSChecker() {
 
   // Run ATS Audit
   const handleAnalyze = async (e) => {
-    e.preventDefault();
+    if (e && e.preventDefault) e.preventDefault();
 
     if (!resumeText.trim()) {
-      toast.error('Please upload or paste your resume text before running scan.');
+      toast.error('Please upload a resume file (PDF, DOCX, TXT) or paste your resume text first.');
       return;
     }
 
@@ -77,10 +79,12 @@ export default function ATSChecker() {
         } else {
           toast.success('General ATS Resume Audit complete!');
         }
+      } else {
+        throw new Error(res.message || 'ATS analysis returned incomplete results.');
       }
     } catch (err) {
-      console.error(err);
-      toast.error(err.message || 'ATS analysis failed.');
+      console.error('[ATS_ANALYZE_ERROR]', err);
+      toast.error(err.message || 'ATS analysis failed. Please verify your connection.');
     } finally {
       setIsAnalyzing(false);
     }
@@ -100,9 +104,11 @@ export default function ATSChecker() {
         setOptimizedResume(res.optimized_resume);
         setActiveTab('optimization');
         toast.success('Generated ATS-optimized resume content!');
+      } else {
+        throw new Error(res.message || 'Optimization could not be completed.');
       }
     } catch (err) {
-      console.error(err);
+      console.error('[ATS_OPTIMIZE_ERROR]', err);
       toast.error(err.message || 'Optimization failed.');
     } finally {
       setIsOptimizing(false);
@@ -115,7 +121,7 @@ export default function ATSChecker() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-6 sm:py-10 space-y-8">
+    <div className="max-w-6xl mx-auto px-3 sm:px-4 py-6 sm:py-10 space-y-8">
       <BackButton to="/" label="Back to Home" />
 
       <LoadingOverlay
@@ -146,7 +152,7 @@ export default function ATSChecker() {
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 text-xs font-semibold mb-3">
           <CheckCircle2 className="w-3.5 h-3.5" /> Smart Applicant Tracking System Scanner
         </div>
-        <h1 className="font-display font-bold text-3xl sm:text-4xl text-white mb-2">
+        <h1 className="font-display font-bold text-2xl sm:text-4xl text-white mb-2">
           ATS Resume Checker & Optimizer
         </h1>
         <p className="text-xs sm:text-sm text-[#6E6E82]">
@@ -155,11 +161,11 @@ export default function ATSChecker() {
       </div>
 
       {/* Input Section */}
-      <form onSubmit={handleAnalyze} className="glass-card p-6 sm:p-8 space-y-6">
+      <form onSubmit={handleAnalyze} noValidate className="glass-card p-5 sm:p-8 space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Resume Upload / Text */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-2">
               <label className="text-xs uppercase font-bold text-[#6E6E82] tracking-wider">
                 1. Candidate Resume (PDF, DOCX, TXT)
               </label>
@@ -176,7 +182,7 @@ export default function ATSChecker() {
                   className="btn-secondary text-[11px] !py-1 !px-2.5 cursor-pointer inline-flex items-center gap-1"
                 >
                   <Upload className="w-3 h-3" />
-                  <span>{uploadedFileName ? 'Change File' : 'Upload File'}</span>
+                  <span>{isParsing ? 'Parsing...' : (uploadedFileName ? 'Change File' : 'Upload File')}</span>
                 </label>
               </div>
             </div>
@@ -184,14 +190,14 @@ export default function ATSChecker() {
             <textarea
               className="form-input font-mono text-xs leading-relaxed"
               rows={9}
-              placeholder="Upload your resume (PDF/DOCX) or paste your raw resume text here..."
+              placeholder="Upload your resume (PDF/DOCX/TXT) or paste your raw resume text here..."
               value={resumeText}
               onChange={(e) => setResumeText(e.target.value)}
-              required
             />
             {uploadedFileName && (
               <div className="text-[11px] text-emerald-400 flex items-center gap-1">
-                <CheckCircle2 className="w-3 h-3" /> Loaded: {uploadedFileName} ({resumeText.length} characters)
+                <CheckCircle2 className="w-3 h-3 flex-shrink-0" />
+                <span className="truncate">Loaded: {uploadedFileName} ({resumeText.length} characters)</span>
               </div>
             )}
           </div>
@@ -227,13 +233,13 @@ export default function ATSChecker() {
 
         <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-[#28283A]">
           <div className="flex items-center gap-2 text-xs text-[#6E6E82]">
-            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            <ShieldCheck className="w-4 h-4 text-emerald-400 flex-shrink-0" />
             <span>Strict Zero-Hallucination &bull; Grounded Deterministic Scoring</span>
           </div>
 
           <button
             type="submit"
-            disabled={isAnalyzing}
+            disabled={isAnalyzing || isParsing}
             className="btn-primary !py-2.5 !px-6 text-xs flex items-center gap-2 shadow-lg shadow-orange-500/20"
           >
             <Sparkles className="w-4 h-4" />

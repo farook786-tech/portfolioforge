@@ -89,7 +89,7 @@ export default function ResumePreview({ data = {}, template = 'ats-classic' }) {
   return (
     <div
       id="resume-document"
-      className="bg-white text-[#111] p-8 sm:p-12 shadow-xl max-w-[800px] mx-auto min-h-[1050px] font-sans text-[11.5px] leading-normal"
+      className="bg-white text-[#111] p-4 sm:p-8 md:p-12 shadow-xl max-w-[800px] w-full mx-auto min-h-[600px] sm:min-h-[1050px] font-sans text-[11px] sm:text-[11.5px] leading-normal break-words"
       style={{ fontFamily: "'DM Sans', Arial, Helvetica, sans-serif" }}
     >
       {/* ── HEADER ──────────────────────────────────────────────────────── */}

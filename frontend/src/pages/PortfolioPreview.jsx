@@ -105,8 +105,8 @@ export default function PortfolioPreview() {
 
   const deviceWidths = {
     desktop: 'w-full',
-    tablet: 'max-w-[768px]',
-    mobile: 'max-w-[390px]',
+    tablet: 'w-full max-w-[768px]',
+    mobile: 'w-full max-w-[390px]',
   };
 
   return (
@@ -120,30 +120,31 @@ export default function PortfolioPreview() {
       />
 
       {/* Control Header Bar */}
-      <div className="h-14 border-b border-[#28283A] bg-[#0E0E12] px-3 sm:px-6 flex items-center justify-between flex-shrink-0 z-20 gap-2">
+      <div className="h-14 border-b border-[#28283A] bg-[#0E0E12] px-2.5 sm:px-6 flex items-center justify-between flex-shrink-0 z-20 gap-1.5 sm:gap-2">
         {/* Left: Home / Back Link & Window Dots */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
           <Link
             to="/"
-            className="flex items-center gap-1 text-xs text-[#6E6E82] hover:text-white transition-colors"
+            className="flex items-center gap-1 text-xs text-[#6E6E82] hover:text-white transition-colors flex-shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Home</span>
           </Link>
-          <span className="text-[#28283A]">|</span>
-          <div className="hidden sm:flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-full bg-rose-500/80 inline-block" />
-            <span className="w-3 h-3 rounded-full bg-amber-500/80 inline-block" />
-            <span className="w-3 h-3 rounded-full bg-emerald-500/80 inline-block" />
+          <span className="text-[#28283A] hidden sm:inline">|</span>
+          <div className="hidden md:flex items-center gap-1.5 flex-shrink-0">
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-500/80 inline-block" />
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block" />
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/80 inline-block" />
           </div>
-          <div className="text-xs text-[#6E6E82] font-mono truncate max-w-[120px] sm:max-w-xs">
+          <div className="text-[11px] sm:text-xs text-[#6E6E82] font-mono truncate max-w-[90px] xs:max-w-[130px] sm:max-w-xs">
             {slugify(portfolioData.name || 'portfolio')}.html
           </div>
         </div>
 
         {/* Center: Device Switcher */}
-        <div className="hidden md:flex items-center bg-[#16161C] border border-[#28283A] rounded-lg p-0.5">
+        <div className="hidden sm:flex items-center bg-[#16161C] border border-[#28283A] rounded-lg p-0.5 flex-shrink-0">
           <button
+            type="button"
             onClick={() => setDeviceView('desktop')}
             className={`p-1.5 rounded text-xs transition-colors ${
               deviceView === 'desktop' ? 'bg-[#28283A] text-white' : 'text-[#6E6E82] hover:text-white'
@@ -153,6 +154,7 @@ export default function PortfolioPreview() {
             <Monitor className="w-3.5 h-3.5" />
           </button>
           <button
+            type="button"
             onClick={() => setDeviceView('tablet')}
             className={`p-1.5 rounded text-xs transition-colors ${
               deviceView === 'tablet' ? 'bg-[#28283A] text-white' : 'text-[#6E6E82] hover:text-white'
@@ -162,6 +164,7 @@ export default function PortfolioPreview() {
             <Tablet className="w-3.5 h-3.5" />
           </button>
           <button
+            type="button"
             onClick={() => setDeviceView('mobile')}
             className={`p-1.5 rounded text-xs transition-colors ${
               deviceView === 'mobile' ? 'bg-[#28283A] text-white' : 'text-[#6E6E82] hover:text-white'
@@ -173,15 +176,16 @@ export default function PortfolioPreview() {
         </div>
 
         {/* Right Action Buttons */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
           {/* Quick Edit Button */}
           <button
             type="button"
             onClick={() => setIsEditOpen(true)}
-            className="btn-secondary text-xs !py-1.5 !px-2.5 sm:!px-3 flex items-center gap-1.5"
+            className="btn-secondary text-xs !py-1.5 !px-2 sm:!px-3 flex items-center gap-1"
+            title="Edit Portfolio Sections"
           >
             <PenSquare className="w-3.5 h-3.5 text-primary" />
-            <span className="hidden sm:inline">Edit</span>
+            <span className="hidden xs:inline sm:inline">Edit</span>
           </button>
 
           {/* Theme Dropdown Toggle */}
@@ -189,7 +193,8 @@ export default function PortfolioPreview() {
             <button
               type="button"
               onClick={() => setIsThemeOpen(!isThemeOpen)}
-              className="btn-secondary text-xs !py-1.5 !px-2.5 sm:!px-3 flex items-center gap-1.5"
+              className="btn-secondary text-xs !py-1.5 !px-2 sm:!px-3 flex items-center gap-1"
+              title="Change Portfolio Theme"
             >
               <Palette className="w-3.5 h-3.5 text-secondary" />
               <span className="hidden sm:inline">Theme</span>
@@ -227,7 +232,8 @@ export default function PortfolioPreview() {
             type="button"
             onClick={handleSaveToBackend}
             disabled={isSaving}
-            className="btn-secondary text-xs !py-1.5 !px-2.5 sm:!px-3 flex items-center gap-1.5"
+            className="btn-secondary text-xs !py-1.5 !px-2 sm:!px-3 flex items-center gap-1"
+            title="Save Portfolio to Database"
           >
             <Save className="w-3.5 h-3.5 text-cyan-400" />
             <span className="hidden md:inline">{isSaving ? 'Saving...' : 'Save'}</span>
@@ -237,7 +243,7 @@ export default function PortfolioPreview() {
           <button
             type="button"
             onClick={handleDownloadZip}
-            className="btn-secondary text-xs !py-1.5 !px-2.5 sm:!px-3 flex items-center gap-1.5"
+            className="btn-secondary text-xs !py-1.5 !px-2 sm:!px-2.5 flex items-center gap-1"
             title="Download ZIP archive with index.html and assets"
           >
             <FolderArchive className="w-3.5 h-3.5 text-amber-400" />
@@ -248,17 +254,19 @@ export default function PortfolioPreview() {
           <button
             type="button"
             onClick={handleDownloadHtml}
-            className="btn-primary text-xs !py-1.5 !px-3 sm:!px-4 flex items-center gap-1.5"
+            className="btn-primary text-xs !py-1.5 !px-2.5 sm:!px-4 flex items-center gap-1"
+            title="Download Standalone HTML File"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Download HTML</span>
+            <span className="hidden sm:inline">Download HTML</span>
+            <span className="sm:hidden">HTML</span>
           </button>
         </div>
       </div>
 
       {/* Frame Container */}
-      <div className="flex-1 bg-[#101014] p-2 sm:p-4 overflow-hidden flex justify-center items-center">
-        <div className={`h-full ${deviceWidths[deviceView]} transition-all duration-300 rounded-xl overflow-hidden shadow-2xl border border-[#28283A] bg-black`}>
+      <div className="flex-1 bg-[#101014] p-1.5 sm:p-4 overflow-hidden flex justify-center items-center">
+        <div className={`h-full ${deviceWidths[deviceView]} transition-all duration-300 rounded-lg sm:rounded-xl overflow-hidden shadow-2xl border border-[#28283A] bg-black`}>
           <iframe
             srcDoc={srcDoc}
             title="Live Portfolio Preview"

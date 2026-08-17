@@ -54,3 +54,5 @@ yarn-error.log*
 *.swo
 .DS_Store
 Thumbs.db
+.agents/
+skills-lock.json
