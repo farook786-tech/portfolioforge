@@ -369,17 +369,15 @@ export default function AIPortfolio() {
 
       <LoadingOverlay
         isOpen={isProcessing}
-        title="Extracting Resume Details"
+        title="Processing Resume Document"
         stages={[
-          'Reading Resume...',
-          'Extracting Contact Information...',
-          'Analyzing Sections...',
-          'Extracting Experience & Internships...',
-          'Extracting Projects...',
-          'Extracting Skills...',
-          'Extracting Education...',
-          'Extracting Certifications...',
-          'Generating Portfolio...'
+          'Uploading resume...',
+          'Extracting text...',
+          'Detecting sections...',
+          'Extracting contact details...',
+          'Extracting experience & projects...',
+          'Extracting links...',
+          '✓ Resume loaded successfully'
         ]}
       />
 

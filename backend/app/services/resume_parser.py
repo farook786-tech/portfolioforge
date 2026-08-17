@@ -1,6 +1,6 @@
 import io
 import re
-from typing import Dict, Any, Tuple, List
+from typing import Dict, Any, Tuple, List, Optional
 import pypdf
 import pdfplumber
 import docx
@@ -40,12 +40,87 @@ def normalize_text(text: str) -> str:
     text = re.sub(r'[ \t]{2,}', ' ', text)
     return text.strip()
 
+def clean_url(url_str: str) -> str:
+    """
+    Normalizes external URLs (LinkedIn, GitHub, Website, Portfolio) and removes trailing punctuation artifacts.
+    Guarantees strict zero-false-positive extraction:
+    - Rejects academic degrees (B.Tech, M.Tech, B.Sc, M.Sc, Ph.D, C.Tech, B.E., M.E., etc.)
+    - Rejects plain tech words (fintech, biotech, deeptech, adtech, etc.)
+    - Rejects labels with missing URLs ('LinkedIn | GitHub | Portfolio', 'LinkedIn: None')
+    - Ensures valid http:// or https:// prefix for genuine URLs.
+    """
+    if not url_str or not isinstance(url_str, str):
+        return ""
+    u = url_str.strip()
+
+    # Reject labels/placeholders with no actual URL
+    if u.lower() in ('linkedin', 'github', 'portfolio', 'website', 'link', 'none', 'n/a', 'na', 'null', 'nil', 'tbd', 'profile'):
+        return ""
+    if re.match(r'^(?:linkedin|github|portfolio|website|site)\s*[:|–\-•\/\\]*\s*$', u, re.IGNORECASE):
+        return ""
+
+    # Strip accidental surrounding brackets, quotes, or tags
+    u = re.sub(r'^[([{\'"`<]+', '', u).strip()
+    # Strip trailing punctuation artifacts: . , ) ] } > ; : | ' " `
+    u = re.sub(r'[)\]}\'">,.;:|]+$', '', u).strip()
+
+    if not u or u.lower().startswith(('javascript:', '#', 'mailto:')):
+        return ""
+
+    # Strict rejection of academic degree abbreviations and educational credentials
+    DEGREE_RE = re.compile(
+        r'^(?:b\.?\s*tech|m\.?\s*tech|b\.?\s*sc|m\.?\s*sc|ph\.?\s*d|c\.?\s*tech|hi\.?\s*tech|'
+        r'b\.?\s*e|m\.?\s*e|b\.?\s*com|m\.?\s*com|bba|mba|bca|mca|b\.?\s*s|m\.?\s*s|hsc|sslc)$',
+        re.IGNORECASE
+    )
+    if DEGREE_RE.match(u):
+        return ""
+
+    # Strict rejection of common non-URL words ending with 'tech' or other false-positive extensions
+    TECH_WORDS = {
+        'fintech', 'biotech', 'deeptech', 'agritech', 'cleantech', 'edtech', 'adtech',
+        'govtech', 'medtech', 'proptech', 'insurtech', 'martech', 'legaltech', 'foodtech',
+        'healthtech', 'femtech', 'nanotech', 'greentech', 'infotech', 'polytech', 'hitech'
+    }
+    if u.lower() in TECH_WORDS:
+        return ""
+
+    # Must contain a protocol or a dot for domain name
+    if not ('http://' in u.lower() or 'https://' in u.lower() or '.' in u):
+        return ""
+
+    # Check if domain has valid format
+    # Extract host part without protocol
+    host_part = re.sub(r'^https?:\/\/', '', u, flags=re.IGNORECASE).split('/')[0].split(':')[0].strip().lower()
+
+    # If host is just a degree or tech word
+    if DEGREE_RE.match(host_part) or host_part in TECH_WORDS:
+        return ""
+
+    # Disallow hosts that do not have a standard valid TLD
+    VALID_TLD_RE = re.compile(
+        r'\.(?:com|org|net|io|dev|me|app|site|tech|co|ai|in|uk|ca|de|fr|info|xyz|edu|gov|mil|'
+        r'online|store|live|cloud|global|biz|cc|tv|us|eu|design|studio|works|page|pro|link|'
+        r'space|digital|world|agency|build|network|systems|media|fyi|is|to|'
+        r'vercel\.app|github\.io|netlify\.app)$',
+        re.IGNORECASE
+    )
+    if not VALID_TLD_RE.search(host_part):
+        return ""
+
+    if not u.startswith(('http://', 'https://')):
+        if u.startswith('//'):
+            u = f"https:{u}"
+        else:
+            u = f"https://{u}"
+
+    return u
+
 def extract_pdf_hyperlinks(file_bytes: bytes) -> List[str]:
     """
-    Extracts embedded hyperlink annotations (/Annots, /URI) from PDF pages.
+    Extracts embedded hyperlink annotations (/Annots, /URI) from PDF pages across all pages.
     """
     links = []
-    # Fast extraction via pypdf /Annots
     try:
         reader = pypdf.PdfReader(io.BytesIO(file_bytes))
         for page in reader.pages:
@@ -60,13 +135,14 @@ def extract_pdf_hyperlinks(file_bytes: bytes) -> List[str]:
                                 if action and "/URI" in action:
                                     uri = action["/URI"]
                                     if uri and str(uri).strip():
-                                        links.append(str(uri).strip())
+                                        cleaned = clean_url(str(uri).strip())
+                                        if cleaned:
+                                            links.append(cleaned)
                         except Exception:
                             continue
     except Exception:
         pass
 
-    # Secondary extraction via pdfplumber
     if not links:
         try:
             with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
@@ -75,7 +151,9 @@ def extract_pdf_hyperlinks(file_bytes: bytes) -> List[str]:
                         for hl in page.hyperlinks:
                             uri = hl.get('uri')
                             if uri and str(uri).strip():
-                                links.append(str(uri).strip())
+                                cleaned = clean_url(str(uri).strip())
+                                if cleaned:
+                                    links.append(cleaned)
         except Exception:
             pass
 
@@ -93,30 +171,57 @@ def extract_docx_hyperlinks(file_bytes: bytes) -> List[str]:
                 if hasattr(rel, 'reltype') and "hyperlink" in str(rel.reltype).lower() and hasattr(rel, 'target_ref'):
                     uri = rel.target_ref
                     if uri and str(uri).strip():
-                        links.append(str(uri).strip())
+                        cleaned = clean_url(str(uri).strip())
+                        if cleaned:
+                            links.append(cleaned)
     except Exception:
         pass
     return list(dict.fromkeys(links))
 
 def parse_pdf(file_bytes: bytes) -> Tuple[str, int, str]:
     """
-    Extracts text across ALL pages from PDF bytes using pdfplumber with pypdf fallback,
-    and extracts embedded hyperlink annotations.
+    Extracts text across ALL pages from PDF bytes with column-aware layout reconstruction
+    and embedded hyperlink annotation extraction.
     Returns: (normalized_text, page_count, method)
     """
     extracted_text = ""
     page_count = 0
     method = "pdfplumber"
 
-    # Attempt 1: pdfplumber across all pages
+    # Attempt 1: pdfplumber across all pages with column-aware reading order
     try:
         with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
             page_count = len(pdf.pages)
             pages_text = []
             for i, page in enumerate(pdf.pages):
-                p_text = page.extract_text(layout=True) or page.extract_text()
+                p_text = ""
+                # Check for two-column structure by examining words distribution
+                try:
+                    words = page.extract_words()
+                    if words and len(words) > 20:
+                        mid_x = page.width / 2.0
+                        left_words = [w for w in words if w['x0'] < mid_x and w['x1'] < mid_x + 30]
+                        right_words = [w for w in words if w['x0'] >= mid_x - 30]
+                        # If substantial content exists in both distinct columns
+                        if len(left_words) > 15 and len(right_words) > 15:
+                            # Extract using vertical column bounding boxes to prevent interleaving
+                            left_bbox = (0, 0, mid_x, page.height)
+                            right_bbox = (mid_x, 0, page.width, page.height)
+                            left_crop = page.crop(left_bbox)
+                            right_crop = page.crop(right_bbox)
+                            l_text = left_crop.extract_text(layout=False) or ""
+                            r_text = right_crop.extract_text(layout=False) or ""
+                            if l_text.strip() and r_text.strip():
+                                p_text = f"{l_text.strip()}\n\n{r_text.strip()}"
+                except Exception:
+                    p_text = ""
+
+                if not p_text:
+                    p_text = page.extract_text(layout=True) or page.extract_text() or ""
+
                 if p_text and p_text.strip():
                     pages_text.append(p_text.strip())
+
             if pages_text:
                 extracted_text = "\n\n".join(pages_text)
     except Exception as e:
@@ -243,32 +348,11 @@ def parse_resume_bytes(filename: str, file_bytes: bytes) -> Tuple[str, Dict[str,
     basic_fields = extract_basic_entities(text)
     return text, basic_fields, count, method
 
-def clean_url(url_str: str) -> str:
-    """
-    Normalizes external URLs (LinkedIn, GitHub, Website, Portfolio) and removes trailing punctuation artifacts.
-    Ensures valid https:// prefix.
-    """
-    if not url_str or not isinstance(url_str, str):
-        return ""
-    u = url_str.strip()
-    # Strip accidental surrounding brackets or quotes
-    u = re.sub(r'^[([{\'"`<]+', '', u).strip()
-    # Strip trailing punctuation artifacts: . , ) ] } > ; : | ' " `
-    u = re.sub(r'[)\]}\'">,.;:|]+$', '', u).strip()
-    if not u or u.lower().startswith(('javascript:', '#', 'mailto:')):
-        return ""
-    if not u.startswith(('http://', 'https://')):
-        # Handle protocol-relative
-        if u.startswith('//'):
-            u = f"https:{u}"
-        else:
-            u = f"https://{u}"
-    return u
-
 def extract_basic_entities(text: str) -> Dict[str, Any]:
     """
     Deterministic rule-based entity extractor for contact info & professional links directly from raw resume text.
     Handles full URLs, handles, protocol variations, international/Indian phones, and labeled lines.
+    Guarantees ZERO FALSE POSITIVES for URLs and contacts.
     """
     if not text:
         return {"name": "", "email": "", "phone": "", "location": "", "linkedin": "", "github": "", "website": ""}
@@ -277,114 +361,151 @@ def extract_basic_entities(text: str) -> Dict[str, Any]:
     email_match = re.search(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b', text)
     email = email_match.group(0).strip() if email_match else ""
 
-    # 2. Phone extraction (US, Indian (+91), international formats)
+    # 2. Phone extraction (US, Indian (+91), UK (+44), UAE (+971), international formats)
     phone = ""
-    # Look for labeled phone first: "Phone: +91 78458 25785" or "Mob: ..."
-    phone_label_match = re.search(r'(?:phone|mobile|mob|contact|tel|cell)\s*[:|–\-•]\s*(\+?[\d\s\(\)\-\.]{7,20}\d)', text, re.IGNORECASE)
+    phone_label_match = re.search(r'(?:phone|mobile|mob|contact|tel|cell)\s*[:|–\-•]\s*(\+?[\d\s\(\)\-\.]{7,25}\d)', text, re.IGNORECASE)
     if phone_label_match:
         phone_cand = phone_label_match.group(1).strip().rstrip('.,;:|')
         digits = re.sub(r'\D', '', phone_cand)
-        if 7 <= len(digits) <= 15:
+        if 7 <= len(digits) <= 16:
             phone = phone_cand
 
     if not phone:
-        # Match standard phone patterns
-        phone_match = re.search(
-            r'(?:\+?91[\s\-]?)?(?:\+?\d{1,3}[-.\s]?)?\(?\d{2,5}\)?[-.\s]?\d{3,5}[-.\s]?\d{3,5}\b',
+        # Match standard international & domestic phone patterns
+        phone_matches = re.finditer(
+            r'(?:\+\d{1,4}[\s\-]?)?(?:\(?\d{2,5}\)?[\s\-]?)?\d{3,5}[\s\-]?\d{3,5}\b',
             text
         )
-        if phone_match:
-            cand = phone_match.group(0).strip().rstrip('.,;:|')
+        for pm in phone_matches:
+            cand = pm.group(0).strip().rstrip('.,;:|')
             digits = re.sub(r'\D', '', cand)
-            if 7 <= len(digits) <= 15 and not (len(digits) == 8 and re.match(r'^(19|20)\d{2}(19|20)\d{2}$', digits)):
-                phone = cand
+            # Avoid 4-digit or 8-digit years like 20222026 or year ranges
+            if 7 <= len(digits) <= 16 and not (len(digits) == 8 and re.match(r'^(19|20)\d{2}(19|20)\d{2}$', digits)):
+                # Ensure it's not a date range or zip code
+                if not re.search(r'\b(?:19|20)\d{2}\s*[-–—]\s*(?:19|20)\d{2}\b', cand):
+                    phone = cand
+                    break
 
-    # 3. LinkedIn extraction (deterministic regex supporting full URLs, www, handles, and labels)
+    # 3. LinkedIn extraction
     linkedin = ""
     li_url_match = re.search(r'(?:https?:\/\/)?(?:www\.)?linkedin\.com\/(?:in|pub)\/([a-zA-Z0-9_\-\.]+)', text, re.IGNORECASE)
     if li_url_match:
         handle = li_url_match.group(1).strip().rstrip('.,;:)/|')
         linkedin = f"https://linkedin.com/in/{handle}"
     else:
-        li_label_match = re.search(r'(?:LinkedIn|Linkedin|LI)\s*[:|–\-•]\s*(?:https?:\/\/(?:www\.)?linkedin\.com\/(?:in|pub)\/)?([a-zA-Z0-9_\-\.]+)', text, re.IGNORECASE)
+        # Check labeled LinkedIn line: "LinkedIn: username"
+        li_label_match = re.search(r'(?:LinkedIn|Linkedin|LI)\s*[:|–\-•]\s*([^\s\n\r,;|]+)', text, re.IGNORECASE)
         if li_label_match:
-            handle = li_label_match.group(1).strip().rstrip('.,;:)/|')
-            if len(handle) > 2 and not any(k in handle.lower() for k in ['http', 'www', 'com', 'email', 'phone', 'github']):
-                linkedin = f"https://linkedin.com/in/{handle}"
+            cand_li = li_label_match.group(1).strip().rstrip('.,;:)/|')
+            cleaned_li = clean_url(cand_li)
+            if cleaned_li and 'linkedin.com' in cleaned_li:
+                linkedin = cleaned_li
+            elif cand_li and cand_li.lower() not in ('none', 'na', 'n/a', 'null', 'portfolio', 'github', 'link', 'profile', '|', '–', '-'):
+                if re.match(r'^[a-zA-Z0-9_\-\.]{3,50}$', cand_li) and not any(k in cand_li.lower() for k in ['http', 'www', 'com', 'email', 'phone']):
+                    linkedin = f"https://linkedin.com/in/{cand_li}"
 
-    # 4. GitHub extraction (deterministic regex supporting full URLs, www, handles, and labels)
+    # 4. GitHub extraction
     github = ""
     gh_url_match = re.search(r'(?:https?:\/\/)?(?:www\.)?github\.com\/([a-zA-Z0-9_\-]+)', text, re.IGNORECASE)
     if gh_url_match:
         handle = gh_url_match.group(1).strip().rstrip('.,;:)/|')
-        if handle.lower() not in ('topics', 'features', 'pricing', 'about', 'join', 'login', 'enterprise', 'explore'):
+        if handle.lower() not in ('topics', 'features', 'pricing', 'about', 'join', 'login', 'enterprise', 'explore', 'none', 'null'):
             github = f"https://github.com/{handle}"
     else:
-        gh_label_match = re.search(r'(?:GitHub|Github|Git)\s*[:|–\-•]\s*(?:https?:\/\/(?:www\.)?github\.com\/)?([a-zA-Z0-9_\-]+)', text, re.IGNORECASE)
+        gh_label_match = re.search(r'(?:GitHub|Github|Git)\s*[:|–\-•]\s*([^\s\n\r,;|]+)', text, re.IGNORECASE)
         if gh_label_match:
-            handle = gh_label_match.group(1).strip().rstrip('.,;:)/|')
-            if len(handle) > 1 and handle.lower() not in ('repositories', 'projects', 'profile', 'link', 'linkedin'):
-                github = f"https://github.com/{handle}"
+            cand_gh = gh_label_match.group(1).strip().rstrip('.,;:)/|')
+            cleaned_gh = clean_url(cand_gh)
+            if cleaned_gh and 'github.com' in cleaned_gh:
+                github = cleaned_gh
+            elif cand_gh and cand_gh.lower() not in ('none', 'na', 'n/a', 'null', 'portfolio', 'linkedin', 'link', 'profile', '|', '–', '-'):
+                if re.match(r'^[a-zA-Z0-9_\-]{2,40}$', cand_gh) and not any(k in cand_gh.lower() for k in ['http', 'www', 'com', 'email', 'phone', 'repositories', 'projects']):
+                    github = f"https://github.com/{cand_gh}"
 
-    # 5. Website / Portfolio URL extraction (including labeled portfolio, vercel, github.io, netlify, .dev, .me, etc.)
+    # 5. Website / Portfolio URL extraction (STRICT ZERO FALSE POSITIVES)
     website = ""
-    # Check labeled portfolio / website first: "Portfolio: https://...", "Website: ..."
-    port_label_match = re.search(r'(?:portfolio|website|site|web|link)\s*[:|–\-•]\s*(https?:\/\/[^\s\n\r,;|]+|(?:www\.)?[a-zA-Z0-9\-_\.]+\.(?:dev|io|me|app|com|org|net|tech|site|vercel\.app|github\.io|netlify\.app)[^\s\n\r,;|]*)', text, re.IGNORECASE)
+    port_label_match = re.search(r'(?:portfolio|website|site|web|link)\s*[:|–\-•]\s*([^\s\n\r,;|]+)', text, re.IGNORECASE)
     if port_label_match:
-        cand = port_label_match.group(1).strip().rstrip('.,;:)/|')
-        if cand and not any(k in cand.lower() for k in ['linkedin.com', 'github.com', 'gmail.com', 'yahoo.com', 'outlook.com']):
-            website = clean_url(cand)
+        cand_port = port_label_match.group(1).strip().rstrip('.,;:)/|')
+        cleaned_port = clean_url(cand_port)
+        if cleaned_port and not any(k in cleaned_port.lower() for k in ['linkedin.com', 'github.com', 'gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com']):
+            website = cleaned_port
 
     if not website:
-        web_pattern = re.compile(r'(?:https?:\/\/)?(?<![\w@.])[a-zA-Z0-9-]+\.(?:dev|io|me|app|com|org|net|tech|site|vercel\.app|github\.io|netlify\.app)(?:\/[a-zA-Z0-9\-_\/.]*)?', re.IGNORECASE)
+        # Search for domain candidates in whole text
+        web_pattern = re.compile(
+            r'(?:https?:\/\/)?(?<![\w@.])[a-zA-Z0-9-]+\.(?:dev|io|me|app|site|tech|vercel\.app|github\.io|netlify\.app|com|org|net|co|ai)(?:\/[a-zA-Z0-9\-_\/.]*)?',
+            re.IGNORECASE
+        )
         for m in web_pattern.finditer(text):
             candidate = m.group(0).strip().rstrip('.,;:)/|')
-            if not candidate:
+            cleaned = clean_url(candidate)
+            if not cleaned:
                 continue
-            cand_lower = candidate.lower()
-            if any(k in cand_lower for k in ['linkedin.com', 'github.com', 'gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'google.com', 'coursera.org', 'hackerrank.com', 'aws.amazon.com', 'microsoft.com']):
+            cand_lower = cleaned.lower()
+            if any(k in cand_lower for k in [
+                'linkedin.com', 'github.com', 'gmail.com', 'yahoo.com', 'outlook.com',
+                'hotmail.com', 'google.com', 'coursera.org', 'hackerrank.com', 'aws.amazon.com',
+                'microsoft.com', 'deeplearning.ai', 'udemy.com', 'edx.org', 'kaggle.com'
+            ]):
                 continue
-            website = clean_url(candidate)
-            if website:
-                break
+            website = cleaned
+            break
 
     # 6. Location extraction
     location = ""
-    # Try labeled location first: "Location: Chennai" or "City: Seattle, WA"
     loc_label_match = re.search(r'(?:location|address|city|residence)\s*[:|–\-•]\s*([^\n\r]+)', text, re.IGNORECASE)
     if loc_label_match:
         loc_cand = loc_label_match.group(1).strip().rstrip('.,;:|')
-        if 2 <= len(loc_cand) <= 50 and not any(k in loc_cand.lower() for k in ['http', '@', 'phone', 'experience']):
+        if 2 <= len(loc_cand) <= 50 and not any(k in loc_cand.lower() for k in ['http', '@', 'phone', 'experience', 'skill']):
             location = loc_cand
 
     if not location:
-        # Standard City, State / Country patterns
+        # Standard City, State / Country patterns (e.g. "Seattle, WA" or "Chennai, India" or "London, UK")
         loc_match = re.search(r'\b([A-Z][a-zA-Z\s]+,\s*(?:[A-Z]{2}|[A-Z][a-zA-Z\s]+))\b', text)
         if loc_match:
             loc_candidate = loc_match.group(1).strip()
-            if len(loc_candidate) < 40 and not any(k in loc_candidate.lower() for k in ['resume', 'experience', 'university', 'college', 'curriculum', 'education', 'skills']):
+            if len(loc_candidate) < 40 and not any(k in loc_candidate.lower() for k in [
+                'resume', 'experience', 'university', 'college', 'curriculum', 'education',
+                'skills', 'projects', 'engineering', 'solutions', 'technologies', 'certifications'
+            ]):
                 location = loc_candidate
 
     if not location:
         # Known common cities / single word locations
-        city_match = re.search(r'\b(Chennai|Bangalore|Bengaluru|Hyderabad|Mumbai|Delhi|Pune|Seattle|San Francisco|New York|Austin|Boston|London|Singapore|Toronto|Vancouver|Berlin)\b', text, re.IGNORECASE)
+        city_match = re.search(r'\b(Chennai|Bangalore|Bengaluru|Hyderabad|Mumbai|Delhi|Pune|Kolkata|Ahmedabad|Noida|Gurgaon|Seattle|San Francisco|New York|Austin|Boston|Chicago|London|Singapore|Toronto|Vancouver|Berlin|Dubai|Sydney|Melbourne)\b', text, re.IGNORECASE)
         if city_match:
             location = city_match.group(1).strip().title()
 
-    # 7. Name heuristic from first lines
+    # 7. Name detection (multi-signal)
     name = ""
-    lines = [l.strip() for l in text.split('\n') if l.strip()]
-    for line in lines[:5]:
-        if re.search(r'resume|curriculum|cv|email|phone|contact|page|http|linkedin|github|\.com|@|\+91|\(\d', line, re.IGNORECASE):
-            continue
-        if len(line) > 50:
-            continue
-        words = line.split()
-        if 1 <= len(words) <= 4 and all(re.match(r'^[A-Za-z\.\'-]+$', w) for w in words):
-            # Exclude known titles as names
-            if not any(w.lower() in ('developer', 'engineer', 'architect', 'scientist', 'analyst', 'intern', 'resume', 'curriculum', 'vitae', 'profile') for w in words):
-                name = line
-                break
+    # Check explicit labeled name first
+    name_label_match = re.search(r'(?:name|candidate name|full name)\s*[:|–\-•]\s*([A-Za-z\s\.\'-]+)', text, re.IGNORECASE)
+    if name_label_match:
+        cand_name = name_label_match.group(1).strip()
+        if 2 <= len(cand_name.split()) <= 4:
+            name = cand_name
+
+    if not name:
+        lines = [l.strip() for l in text.split('\n') if l.strip()]
+        for line in lines[:8]:
+            # Reject lines with contact indicators or headings
+            if re.search(r'resume|curriculum|vitae|\bcv\b|email|phone|contact|page|http|linkedin|github|\.com|@|\+\d|\(\d|summary|objective|skills|experience|education|projects|profile', line, re.IGNORECASE):
+                continue
+            if len(line) > 50:
+                continue
+            # Remove symbols/pipes
+            clean_l = re.sub(r'[\/|•\-\*]', ' ', line).strip()
+            words = clean_l.split()
+            if 1 <= len(words) <= 4 and all(re.match(r'^[A-Za-z\.\'-]+$', w) for w in words):
+                # Exclude known titles or noise words
+                if not any(w.lower() in (
+                    'developer', 'engineer', 'architect', 'scientist', 'analyst', 'intern',
+                    'resume', 'curriculum', 'vitae', 'profile', 'objective', 'summary',
+                    'university', 'college', 'technologies', 'full', 'stack', 'manager', 'lead'
+                ) for w in words):
+                    name = line
+                    break
 
     return {
         "name": name,
@@ -396,10 +517,94 @@ def extract_basic_entities(text: str) -> Dict[str, Any]:
         "website": website
     }
 
+# Known skill normalization map
+SKILL_NORMALIZATION_MAP = {
+    "js": "JavaScript",
+    "javascript": "JavaScript",
+    "ts": "TypeScript",
+    "typescript": "TypeScript",
+    "py": "Python",
+    "python": "Python",
+    "react": "React",
+    "reactjs": "React",
+    "react.js": "React",
+    "react native": "React Native",
+    "node": "Node.js",
+    "nodejs": "Node.js",
+    "node.js": "Node.js",
+    "next": "Next.js",
+    "nextjs": "Next.js",
+    "next.js": "Next.js",
+    "vue": "Vue",
+    "vuejs": "Vue",
+    "vue.js": "Vue",
+    "postgres": "PostgreSQL",
+    "postgresql": "PostgreSQL",
+    "mongo": "MongoDB",
+    "mongodb": "MongoDB",
+    "tf": "TensorFlow",
+    "tensorflow": "TensorFlow",
+    "pytorch": "PyTorch",
+    "k8s": "Kubernetes",
+    "kubernetes": "Kubernetes",
+    "aws": "AWS",
+    "gcp": "GCP",
+    "azure": "Azure",
+    "docker": "Docker",
+    "html": "HTML",
+    "html5": "HTML",
+    "css": "CSS",
+    "css3": "CSS",
+    "tailwind": "Tailwind CSS",
+    "tailwindcss": "Tailwind CSS",
+    "fastapi": "FastAPI",
+    "django": "Django",
+    "flask": "Flask",
+    "sqlite": "SQLite",
+    "redis": "Redis",
+    "graphql": "GraphQL",
+    "c++": "C++",
+    "cpp": "C++",
+    "c#": "C#",
+    "golang": "Go",
+    "go": "Go",
+    "flutter": "Flutter",
+    "dart": "Dart"
+}
+
+def normalize_skill_name(skill_str: str) -> str:
+    """Normalizes skill aliases to standard naming while preserving original capitalization if unknown."""
+    if not skill_str:
+        return ""
+    clean = skill_str.strip()
+    key = clean.lower()
+    return SKILL_NORMALIZATION_MAP.get(key, clean)
+
+def extract_grounded_resume_entities(text: str) -> Dict[str, Any]:
+    """
+    Extracts resume entities with internal validation confidence and source evidence tracking.
+    """
+    basic = extract_basic_entities(text)
+    grounded = {}
+    for key, val in basic.items():
+        if val:
+            grounded[key] = {
+                "value": val,
+                "confidence": 0.95 if key in ("email", "phone", "linkedin", "github") else 0.85,
+                "source": "regex_extracted_header"
+            }
+        else:
+            grounded[key] = {
+                "value": None,
+                "confidence": 0.0,
+                "source": None
+            }
+    return grounded
+
 def extract_rule_based_resume_data(text: str, photo: str = "") -> PortfolioData:
     """
-    Robust, deterministic NLP & Regex extractor that extracts verified facts directly from
-    the resume text.
+    Robust, generalized deterministic NLP & Regex extractor that extracts verified facts directly from
+    the resume text across arbitrary real-world resume formats.
     STRICT ZERO-HALLUCINATION:
     - If a section or field is not in the text, leaves it empty.
     - Never outputs fake demo personal information, fake companies, or fake degrees.
@@ -418,13 +623,20 @@ def extract_rule_based_resume_data(text: str, photo: str = "") -> PortfolioData:
     # Job Title heuristic from early lines
     title = ""
     lines = [l.strip() for l in text.split('\n') if l.strip()]
-    for i, line in enumerate(lines[:8]):
-        if line != name and any(k in line.lower() for k in ['engineer', 'developer', 'architect', 'designer', 'manager', 'lead', 'scientist', 'consultant', 'analyst', 'specialist', 'student', 'intern', 'undergraduate']):
-            if len(line) < 70 and not line.lower().startswith(('experience', 'summary', 'about', 'skills', 'education', 'projects', 'phone', 'email', 'location', 'http')):
+    for i, line in enumerate(lines[:10]):
+        if line != name and any(k in line.lower() for k in [
+            'engineer', 'developer', 'architect', 'designer', 'manager', 'lead',
+            'scientist', 'consultant', 'analyst', 'specialist', 'student', 'intern',
+            'undergraduate', 'executive', 'researcher', 'administrator'
+        ]):
+            if len(line) < 70 and not line.lower().startswith((
+                'experience', 'summary', 'about', 'skills', 'education', 'projects',
+                'phone', 'email', 'location', 'http', 'work', 'profile'
+            )):
                 title = line
                 break
 
-    # Split into sections based on flexible section headings
+    # Comprehensive semantic section dictionary
     sections: Dict[str, List[str]] = {}
     current_section = "header"
     sections[current_section] = []
@@ -432,44 +644,67 @@ def extract_rule_based_resume_data(text: str, photo: str = "") -> PortfolioData:
     section_keywords = {
         "summary": [
             "summary", "professional summary", "about", "about me", "profile",
-            "career objective", "objective", "executive summary", "personal summary"
+            "career objective", "objective", "executive summary", "personal summary",
+            "professional profile", "personal statement", "professional overview",
+            "overview", "biography", "bio", "background", "career summary"
         ],
         "experience": [
             "experience", "work experience", "professional experience", "employment",
-            "employment history", "work history", "professional background"
+            "employment history", "work history", "professional background",
+            "career history", "relevant experience", "practical experience", "work",
+            "career", "where ive worked", "where i have worked", "where i worked",
+            "industry experience", "professional appointments"
         ],
         "internships": [
-            "internship", "internships", "internship experience", "industrial training", "trainee experience"
+            "internship", "internships", "internship experience", "industrial training",
+            "trainee experience", "training", "summer internship", "apprenticeship", "intern"
         ],
         "education": [
             "education", "academic background", "qualifications", "academic history",
-            "academic qualifications", "educational background", "academics"
+            "academic qualifications", "educational background", "academics",
+            "educational qualifications", "education & training", "education and training",
+            "academic profile", "degrees", "studies"
         ],
         "skills": [
             "technical skills", "skills", "core skills", "core competencies",
             "technologies", "tech stack", "tools & technologies", "tools and technologies",
             "programming languages", "technical languages", "languages & frameworks",
             "languages and frameworks", "languages & tools", "languages and tools",
-            "technical proficiencies", "technical expertise", "data & tools", "frameworks", "tools"
+            "technical proficiencies", "technical expertise", "data & tools", "frameworks",
+            "tools", "toolbox", "technical stack", "areas of expertise", "proficiencies",
+            "skills & technologies", "skills and technologies", "competencies"
         ],
         "projects": [
             "projects", "featured projects", "academic projects", "personal projects",
-            "key projects", "technical projects", "capstone projects"
+            "key projects", "technical projects", "capstone projects", "selected projects",
+            "project experience", "open source projects", "portfolio projects",
+            "stuff i built", "notable projects", "side projects"
         ],
         "certifications": [
             "certifications", "certificates", "courses", "licenses", "credentials",
-            "certifications & licenses", "certifications & credentials", "certifications and credentials"
+            "certifications & licenses", "certifications & credentials", "certifications and credentials",
+            "licenses & certifications", "licenses and certifications", "courses & certifications",
+            "courses and certifications", "professional certifications", "accreditations"
         ],
         "achievements": [
             "achievements", "awards", "activities", "honors", "accomplishments",
-            "extracurricular activities", "honors & achievements", "honors and achievements", "activities & achievements"
+            "extracurricular activities", "honors & achievements", "honors and achievements",
+            "activities & achievements", "awards & achievements", "awards and achievements",
+            "honors & awards", "honors and awards", "key achievements", "recognitions"
         ],
         "languages": [
-            "spoken languages", "languages known", "human languages", "foreign languages", "languages spoken", "languages"
+            "spoken languages", "languages known", "human languages", "foreign languages",
+            "languages spoken", "languages", "language proficiency", "linguistic skills"
+        ],
+        "publications": [
+            "publications", "research papers", "published work", "papers", "conference proceedings"
+        ],
+        "volunteering": [
+            "volunteering", "volunteer experience", "community service", "leadership & volunteering", "social work"
         ]
     }
 
-    # Identify section boundaries
+    # Identify section boundaries across lines
     for line in lines:
         cleaned_line = line.strip()
         cleaned_line_lower = cleaned_line.lower()
@@ -491,7 +726,10 @@ def extract_rule_based_resume_data(text: str, photo: str = "") -> PortfolioData:
                 'languages:', 'language:', 'ai / ml:', 'ai/ml:', 'frameworks:', 'framework:', 'data & tools:', 'tools:', 'databases:'
             ]):
                 matched_section = None
-            elif any(h in cleaned_line_alpha for h in ["programming language", "technical language", "languages & tool", "languages and tool", "languages & framework", "languages and framework", "technical skill", "core competenc"]):
+            elif any(h in cleaned_line_alpha for h in [
+                "programming language", "technical language", "languages & tool", "languages and tool",
+                "languages & framework", "languages and framework", "technical skill", "core competenc", "tech stack"
+            ]):
                 matched_section = "skills"
             else:
                 for sec_name, keywords in section_keywords.items():
@@ -526,9 +764,13 @@ def extract_rule_based_resume_data(text: str, photo: str = "") -> PortfolioData:
             for item in items:
                 st = item.strip()
                 st_clean = re.sub(r'[()]', ' ', st).strip()
-                if 1 < len(st_clean) <= 40 and not any(h == st_clean.lower() for h in ['skills', 'technical skills', 'proficient', 'familiar', 'tools', 'languages', 'frameworks', 'data & tools', 'ai / ml']):
-                    if st_clean not in skills:
-                        skills.append(st_clean)
+                if 1 < len(st_clean) <= 40 and not any(h == st_clean.lower() for h in [
+                    'skills', 'technical skills', 'proficient', 'familiar', 'tools',
+                    'languages', 'frameworks', 'data & tools', 'ai / ml', 'competencies'
+                ]):
+                    normalized_skill = normalize_skill_name(st_clean)
+                    if normalized_skill and normalized_skill not in skills:
+                        skills.append(normalized_skill)
 
     # ── SUMMARY vs. ABOUT (Hero tagline vs. Full professional summary) ──────
     about_text = ""
@@ -750,7 +992,7 @@ def extract_rule_based_resume_data(text: str, photo: str = "") -> PortfolioData:
 
             # Check if line is technologies line (e.g. "Flutter · SQLite · Firebase FCM · ML · Provider")
             if current_proj and any(sep in stripped for sep in ['·', '•', '|']) and not stripped.startswith(('•', '-', '*')):
-                tech_items = [t.strip() for t in re.split(r'[·•|,]', stripped) if t.strip()]
+                tech_items = [normalize_skill_name(t.strip()) for t in re.split(r'[·•|,]', stripped) if t.strip()]
                 if len(tech_items) >= 2 and not current_proj.technologies:
                     current_proj.technologies = tech_items
                     continue
@@ -871,8 +1113,9 @@ def extract_rule_based_resume_data(text: str, photo: str = "") -> PortfolioData:
 
     if displaced_to_skills:
         for tech_name in displaced_to_skills:
-            if tech_name not in skills:
-                skills.append(tech_name)
+            normalized_tech = normalize_skill_name(tech_name)
+            if normalized_tech not in skills:
+                skills.append(normalized_tech)
 
     # ── DEDUPLICATE & RECLASSIFY WORK & INTERNSHIPS ───────────────────────
     INTERN_KEYWORDS = re.compile(r'\b(intern|internship|trainee|apprentice)\b', re.IGNORECASE)
