@@ -40,9 +40,68 @@ def normalize_text(text: str) -> str:
     text = re.sub(r'[ \t]{2,}', ' ', text)
     return text.strip()
 
+def extract_pdf_hyperlinks(file_bytes: bytes) -> List[str]:
+    """
+    Extracts embedded hyperlink annotations (/Annots, /URI) from PDF pages.
+    """
+    links = []
+    # Fast extraction via pypdf /Annots
+    try:
+        reader = pypdf.PdfReader(io.BytesIO(file_bytes))
+        for page in reader.pages:
+            if "/Annots" in page:
+                annots = page["/Annots"]
+                if annots:
+                    for annot in annots:
+                        try:
+                            obj = annot.get_object()
+                            if obj and "/A" in obj:
+                                action = obj["/A"]
+                                if action and "/URI" in action:
+                                    uri = action["/URI"]
+                                    if uri and str(uri).strip():
+                                        links.append(str(uri).strip())
+                        except Exception:
+                            continue
+    except Exception:
+        pass
+
+    # Secondary extraction via pdfplumber
+    if not links:
+        try:
+            with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+                for page in pdf.pages:
+                    if hasattr(page, 'hyperlinks') and page.hyperlinks:
+                        for hl in page.hyperlinks:
+                            uri = hl.get('uri')
+                            if uri and str(uri).strip():
+                                links.append(str(uri).strip())
+        except Exception:
+            pass
+
+    return list(dict.fromkeys(links))
+
+def extract_docx_hyperlinks(file_bytes: bytes) -> List[str]:
+    """
+    Extracts embedded hyperlink relationships from DOCX document parts.
+    """
+    links = []
+    try:
+        doc = docx.Document(io.BytesIO(file_bytes))
+        if hasattr(doc, 'part') and hasattr(doc.part, 'rels'):
+            for rel_id, rel in doc.part.rels.items():
+                if hasattr(rel, 'reltype') and "hyperlink" in str(rel.reltype).lower() and hasattr(rel, 'target_ref'):
+                    uri = rel.target_ref
+                    if uri and str(uri).strip():
+                        links.append(str(uri).strip())
+    except Exception:
+        pass
+    return list(dict.fromkeys(links))
+
 def parse_pdf(file_bytes: bytes) -> Tuple[str, int, str]:
     """
-    Extracts text across ALL pages from PDF bytes using pdfplumber with pypdf fallback.
+    Extracts text across ALL pages from PDF bytes using pdfplumber with pypdf fallback,
+    and extracts embedded hyperlink annotations.
     Returns: (normalized_text, page_count, method)
     """
     extracted_text = ""
@@ -80,6 +139,13 @@ def parse_pdf(file_bytes: bytes) -> Tuple[str, int, str]:
         except Exception as e:
             raise ResumeParseException(f"Failed to extract text from PDF: {str(e)}")
 
+    # Extract embedded hyperlink annotations
+    hyperlinks = extract_pdf_hyperlinks(file_bytes)
+    if hyperlinks:
+        link_lines = [f"Link: {u}" for u in hyperlinks if u not in extracted_text]
+        if link_lines:
+            extracted_text = extracted_text + "\n\n" + "\n".join(link_lines)
+
     normalized = normalize_text(extracted_text)
 
     # Scanned PDF or empty check
@@ -93,7 +159,8 @@ def parse_pdf(file_bytes: bytes) -> Tuple[str, int, str]:
 
 def parse_docx(file_bytes: bytes) -> Tuple[str, int, str]:
     """
-    Extracts text from DOCX bytes including paragraphs, headings, and all table cells.
+    Extracts text from DOCX bytes including paragraphs, headings, all table cells,
+    and embedded hyperlink relationships.
     Returns: (normalized_text, elements_count, method)
     """
     try:
@@ -115,6 +182,12 @@ def parse_docx(file_bytes: bytes) -> Tuple[str, int, str]:
                         cell_texts.append(ct)
                 if cell_texts:
                     paragraphs.append(" | ".join(cell_texts))
+
+        # 3. Extract hyperlink relationships
+        hyperlinks = extract_docx_hyperlinks(file_bytes)
+        for hl in hyperlinks:
+            if not any(hl in p for p in paragraphs):
+                paragraphs.append(f"Link: {hl}")
 
         extracted_text = "\n".join(paragraphs)
         normalized = normalize_text(extracted_text)
@@ -172,7 +245,8 @@ def parse_resume_bytes(filename: str, file_bytes: bytes) -> Tuple[str, Dict[str,
 
 def clean_url(url_str: str) -> str:
     """
-    Normalizes external URLs (LinkedIn, GitHub, Website) and removes trailing punctuation artifacts.
+    Normalizes external URLs (LinkedIn, GitHub, Website, Portfolio) and removes trailing punctuation artifacts.
+    Ensures valid https:// prefix.
     """
     if not url_str or not isinstance(url_str, str):
         return ""
@@ -225,7 +299,7 @@ def extract_basic_entities(text: str) -> Dict[str, Any]:
             if 7 <= len(digits) <= 15 and not (len(digits) == 8 and re.match(r'^(19|20)\d{2}(19|20)\d{2}$', digits)):
                 phone = cand
 
-    # 3. LinkedIn extraction (deterministic regex supporting full URLs, www, and labeled handles)
+    # 3. LinkedIn extraction (deterministic regex supporting full URLs, www, handles, and labels)
     linkedin = ""
     li_url_match = re.search(r'(?:https?:\/\/)?(?:www\.)?linkedin\.com\/(?:in|pub)\/([a-zA-Z0-9_\-\.]+)', text, re.IGNORECASE)
     if li_url_match:
@@ -238,7 +312,7 @@ def extract_basic_entities(text: str) -> Dict[str, Any]:
             if len(handle) > 2 and not any(k in handle.lower() for k in ['http', 'www', 'com', 'email', 'phone', 'github']):
                 linkedin = f"https://linkedin.com/in/{handle}"
 
-    # 4. GitHub extraction (deterministic regex supporting full URLs and labeled handles)
+    # 4. GitHub extraction (deterministic regex supporting full URLs, www, handles, and labels)
     github = ""
     gh_url_match = re.search(r'(?:https?:\/\/)?(?:www\.)?github\.com\/([a-zA-Z0-9_\-]+)', text, re.IGNORECASE)
     if gh_url_match:
@@ -252,19 +326,27 @@ def extract_basic_entities(text: str) -> Dict[str, Any]:
             if len(handle) > 1 and handle.lower() not in ('repositories', 'projects', 'profile', 'link', 'linkedin'):
                 github = f"https://github.com/{handle}"
 
-    # 5. Website / Portfolio URL extraction
+    # 5. Website / Portfolio URL extraction (including labeled portfolio, vercel, github.io, netlify, .dev, .me, etc.)
     website = ""
-    web_pattern = re.compile(r'(?:https?:\/\/)?(?<![\w@.])[a-zA-Z0-9-]+\.(?:dev|io|me|app|com|org|net|tech)(?:\/[a-zA-Z0-9\-_\/.]*)?', re.IGNORECASE)
-    for m in web_pattern.finditer(text):
-        candidate = m.group(0).strip().rstrip('.,;:)/|')
-        if not candidate:
-            continue
-        cand_lower = candidate.lower()
-        if any(k in cand_lower for k in ['linkedin.com', 'github.com', 'gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'google.com', 'coursera.org', 'hackerrank.com', 'aws.amazon.com', 'microsoft.com']):
-            continue
-        website = clean_url(candidate)
-        if website:
-            break
+    # Check labeled portfolio / website first: "Portfolio: https://...", "Website: ..."
+    port_label_match = re.search(r'(?:portfolio|website|site|web|link)\s*[:|–\-•]\s*(https?:\/\/[^\s\n\r,;|]+|(?:www\.)?[a-zA-Z0-9\-_\.]+\.(?:dev|io|me|app|com|org|net|tech|site|vercel\.app|github\.io|netlify\.app)[^\s\n\r,;|]*)', text, re.IGNORECASE)
+    if port_label_match:
+        cand = port_label_match.group(1).strip().rstrip('.,;:)/|')
+        if cand and not any(k in cand.lower() for k in ['linkedin.com', 'github.com', 'gmail.com', 'yahoo.com', 'outlook.com']):
+            website = clean_url(cand)
+
+    if not website:
+        web_pattern = re.compile(r'(?:https?:\/\/)?(?<![\w@.])[a-zA-Z0-9-]+\.(?:dev|io|me|app|com|org|net|tech|site|vercel\.app|github\.io|netlify\.app)(?:\/[a-zA-Z0-9\-_\/.]*)?', re.IGNORECASE)
+        for m in web_pattern.finditer(text):
+            candidate = m.group(0).strip().rstrip('.,;:)/|')
+            if not candidate:
+                continue
+            cand_lower = candidate.lower()
+            if any(k in cand_lower for k in ['linkedin.com', 'github.com', 'gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'google.com', 'coursera.org', 'hackerrank.com', 'aws.amazon.com', 'microsoft.com']):
+                continue
+            website = clean_url(candidate)
+            if website:
+                break
 
     # 6. Location extraction
     location = ""

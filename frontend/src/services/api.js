@@ -1,10 +1,11 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+const rawBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+const cleanBaseUrl = rawBaseUrl.replace(/\/+$/, '');
 
 const api = axios.create({
-  baseURL: `${API_BASE_URL}/api`,
-  timeout: 60000, // 60 seconds for AI requests
+  baseURL: `${cleanBaseUrl}/api`,
+  timeout: 60000, // 60 seconds for AI and cold-start requests
 });
 
 // Request interceptor: ensure FormData automatically sets multipart boundary
@@ -76,8 +77,8 @@ api.interceptors.response.use(
           break;
       }
     } else if (error.request) {
-      // The request was made but no response was received
-      message = 'Cannot connect to PortfolioForge server. Please check if the backend is running.';
+      // The request was made but no response was received (e.g. backend asleep or network error)
+      message = 'Unable to connect to PortfolioForge server. Please try again in a moment.';
     } else {
       message = error.message || 'Network error occurred.';
     }

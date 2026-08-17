@@ -5,7 +5,7 @@ export const resumeService = {
    * Uploads and parses a PDF, DOCX, or TXT file across all pages.
    * Sends multipart FormData with field 'file' and optional 'profile_photo'.
    */
-  async parseResumeFile(file, profilePhoto = null) {
+  async parseResumeFile(file, profilePhoto = null, options = {}) {
     const formData = new FormData();
     formData.append('file', file);
 
@@ -13,12 +13,9 @@ export const resumeService = {
       formData.append('profile_photo', profilePhoto);
     }
 
-    console.log('[RESUME_UPLOAD] FormData prepared for POST /api/resume/parse:');
-    for (const [key, value] of formData.entries()) {
-      console.log(`  FormData entry -> [${key}]:`, value?.name || value);
-    }
-
-    const response = await api.post('/resume/parse', formData);
+    const response = await api.post('/resume/parse', formData, {
+      signal: options.signal,
+    });
     return response.data;
   },
 

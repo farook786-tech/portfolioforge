@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useToast } from '../context/ToastContext';
 import { atsService } from '../services/atsService';
@@ -29,6 +29,8 @@ export default function ATSChecker() {
   const [jobTitle, setJobTitle] = useState('Senior Software Engineer');
   const [jobDescription, setJobDescription] = useState('');
   const [uploadedFileName, setUploadedFileName] = useState('');
+  const [extractedChars, setExtractedChars] = useState(0);
+  const [parseStatus, setParseStatus] = useState(null); // 'uploading' | 'extracting' | 'analyzing' | 'loaded' | null
   const [isParsing, setIsParsing] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isOptimizing, setIsOptimizing] = useState(false);
@@ -37,23 +39,48 @@ export default function ATSChecker() {
   const [analysisResult, setAnalysisResult] = useState(null);
   const [optimizedResume, setOptimizedResume] = useState(null);
 
-  // Resume File Upload
+  const abortControllerRef = useRef(null);
+
+  // Resume File Upload with Progressive States & AbortController
   const handleFileUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    // Cancel any previous in-flight parse request
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setIsParsing(true);
+    setUploadedFileName(file.name);
+    setExtractedChars(0);
+    setParseStatus('uploading');
+
     try {
-      setUploadedFileName(file.name);
-      const res = await resumeService.parseResumeFile(file);
+      setParseStatus('extracting');
+      const res = await resumeService.parseResumeFile(file, null, { signal: controller.signal });
+      
+      setParseStatus('analyzing');
       if (res.success && res.text) {
         setResumeText(res.text);
-        toast.success(`Successfully loaded ${file.name} (${res.characters || res.text.length} characters)`);
+        const charCount = res.characters || res.text.length;
+        setExtractedChars(charCount);
+        setParseStatus('loaded');
+        toast.success(`✓ Resume loaded successfully (${charCount.toLocaleString()} characters)`);
       } else {
-        throw new Error(res.message || 'Unable to extract text from this resume file.');
+        throw new Error(res.message || 'Unable to extract readable text from this resume.');
       }
     } catch (err) {
+      if (err.name === 'AbortError' || err.code === 'ERR_CANCELED') {
+        console.log('[ATS_PARSE_ABORTED] Previous file parse cancelled for new upload.');
+        return;
+      }
       console.error('[ATS_RESUME_PARSE_ERROR]', err);
+      setParseStatus(null);
+      setUploadedFileName('');
+      setExtractedChars(0);
       toast.error(err.message || 'Failed to parse resume file. Please upload a text-based PDF, DOCX, or TXT file.');
     } finally {
       setIsParsing(false);
@@ -194,10 +221,23 @@ export default function ATSChecker() {
               value={resumeText}
               onChange={(e) => setResumeText(e.target.value)}
             />
-            {uploadedFileName && (
-              <div className="text-[11px] text-emerald-400 flex items-center gap-1">
-                <CheckCircle2 className="w-3 h-3 flex-shrink-0" />
-                <span className="truncate">Loaded: {uploadedFileName} ({resumeText.length} characters)</span>
+            {isParsing && (
+              <div className="text-[11px] text-cyan-400 flex items-center gap-1.5 animate-pulse">
+                <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping inline-block flex-shrink-0" />
+                <span>
+                  {parseStatus === 'uploading' && 'Uploading resume...'}
+                  {parseStatus === 'extracting' && 'Extracting resume text...'}
+                  {parseStatus === 'analyzing' && 'Analyzing resume details...'}
+                  {!parseStatus && 'Reading resume document...'}
+                </span>
+              </div>
+            )}
+            {!isParsing && parseStatus === 'loaded' && uploadedFileName && extractedChars > 0 && (
+              <div className="text-[11px] text-emerald-400 flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
+                <span className="truncate">
+                  ✓ Resume loaded successfully &bull; {uploadedFileName} ({extractedChars.toLocaleString()} characters extracted)
+                </span>
               </div>
             )}
           </div>

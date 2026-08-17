@@ -15,7 +15,6 @@ import {
   FolderArchive,
   Save,
   Monitor,
-  Tablet,
   Smartphone,
   ExternalLink,
   Check,
@@ -104,8 +103,7 @@ export default function PortfolioPreview() {
   };
 
   const deviceWidths = {
-    desktop: 'w-full',
-    tablet: 'w-full max-w-[768px]',
+    desktop: 'w-full max-w-[1200px]',
     mobile: 'w-full max-w-[390px]',
   };
 
@@ -141,37 +139,29 @@ export default function PortfolioPreview() {
           </div>
         </div>
 
-        {/* Center: Device Switcher */}
-        <div className="hidden sm:flex items-center bg-[#16161C] border border-[#28283A] rounded-lg p-0.5 flex-shrink-0">
+        {/* Center: Device Switcher (Desktop & Mobile Only) */}
+        <div className="flex items-center bg-[#16161C] border border-[#28283A] rounded-lg p-0.5 flex-shrink-0">
           <button
             type="button"
             onClick={() => setDeviceView('desktop')}
-            className={`p-1.5 rounded text-xs transition-colors ${
-              deviceView === 'desktop' ? 'bg-[#28283A] text-white' : 'text-[#6E6E82] hover:text-white'
+            className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs transition-colors ${
+              deviceView === 'desktop' ? 'bg-[#28283A] text-white font-medium shadow-sm' : 'text-[#6E6E82] hover:text-white'
             }`}
-            title="Desktop View"
+            title="Desktop View (1200px realistic desktop)"
           >
             <Monitor className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeviceView('tablet')}
-            className={`p-1.5 rounded text-xs transition-colors ${
-              deviceView === 'tablet' ? 'bg-[#28283A] text-white' : 'text-[#6E6E82] hover:text-white'
-            }`}
-            title="Tablet View"
-          >
-            <Tablet className="w-3.5 h-3.5" />
+            <span className="hidden xs:inline sm:inline">Desktop</span>
           </button>
           <button
             type="button"
             onClick={() => setDeviceView('mobile')}
-            className={`p-1.5 rounded text-xs transition-colors ${
-              deviceView === 'mobile' ? 'bg-[#28283A] text-white' : 'text-[#6E6E82] hover:text-white'
+            className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs transition-colors ${
+              deviceView === 'mobile' ? 'bg-[#28283A] text-white font-medium shadow-sm' : 'text-[#6E6E82] hover:text-white'
             }`}
-            title="Mobile View"
+            title="Mobile View (390px realistic mobile)"
           >
             <Smartphone className="w-3.5 h-3.5" />
+            <span className="hidden xs:inline sm:inline">Mobile</span>
           </button>
         </div>
 
