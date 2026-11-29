@@ -12,14 +12,14 @@ from app.utils.exceptions import OpenAIAPIException
 class OpenAIService:
     def __init__(self):
         self.api_key = settings.OPENAI_API_KEY.strip()
-        self.model = settings.OPENAI_MODEL
+        self.model = settings.ai_model
         self._client: Optional[OpenAI] = None
 
     @property
     def client(self) -> Optional[OpenAI]:
         if not self._client and self.api_key and self.api_key != "your_openai_api_key_here" and len(self.api_key) > 20:
             try:
-                base_url = settings.OPENAI_BASE_URL.strip() if settings.OPENAI_BASE_URL else None
+                base_url = settings.ai_base_url
                 self._client = OpenAI(
                     api_key=self.api_key,
                     base_url=base_url,
@@ -215,7 +215,28 @@ class OpenAIService:
                             existing_skills.append(t)
                     parsed_data["skills"] = existing_skills
 
-                parsed_data["languages"] = cleaned_langs if cleaned_langs else [l.model_dump() for l in rule_data.languages]
+                # Normalize to {name, proficiency} objects (the AI returns plain strings) and
+                # recover proficiency levels the rule-based parser found for the same language.
+                rule_prof = {
+                    l.name.strip().lower(): l.proficiency
+                    for l in rule_data.languages
+                    if getattr(l, "name", "")
+                }
+                normalized_langs = []
+                for lang in cleaned_langs:
+                    if isinstance(lang, dict):
+                        name = str(lang.get("name", "")).strip()
+                        prof = str(lang.get("proficiency", "") or "").strip()
+                    else:
+                        name, prof = str(lang).strip(), ""
+                    if not name:
+                        continue
+                    normalized_langs.append({
+                        "name": name,
+                        "proficiency": prof or rule_prof.get(name.lower(), ""),
+                    })
+
+                parsed_data["languages"] = normalized_langs if normalized_langs else [l.model_dump() for l in rule_data.languages]
 
             # ── DEDUPLICATE EXPERIENCE & INTERNSHIPS ───────────────────────
             exp_raw = parsed_data.get("experience", []) or []
@@ -456,7 +477,7 @@ class OpenAIService:
         # ── 4. EXPERIENCE & IMPACT METRICS (15%) ──────────────────────────────
         action_verbs = ['architected', 'developed', 'built', 'engineered', 'designed', 'optimized', 'implemented', 'spearheaded', 'led', 'created', 'deployed', 'automated', 'collaborated', 'managed', 'reduced', 'increased', 'streamlined', 'trained', 'integrated', 'achieved', 'delivered']
         verbs_found = [v for v in action_verbs if v in resume_lower]
-        metric_matches = re.findall(r'(\d+%\s*|\d+x\s*|\$\d+|\b\d{2,}\+?\b|\b\d+\s*(ms|seconds|users|million|k|fps)\b)', resume_text)
+        metric_matches = re.findall(r'(\d+%\s*|\d+x\s*|\$\d+|\b(?!20\d{2}\b)\d{2,}\+?|\b\d+\s*(ms|seconds|users|million|k|fps)\b)', resume_text)
         
         impact_score = min(100, max(50, 50 + len(verbs_found) * 4 + len(metric_matches) * 5))
 
@@ -543,8 +564,9 @@ class OpenAIService:
             "Analyze the candidate's resume text against the provided Target Job Title and Job Description.\n\n"
             "CRITICAL INSTRUCTIONS:\n"
             "1. Ground your evaluation in the candidate's verified resume facts.\n"
-            "2. Provide high-quality qualitative strengths, weaknesses, recommendations, and section feedback.\n"
-            "3. Return ONLY a valid JSON object matching the ATSAnalysisResult schema."
+            "2. Score realistically anddifferentiate between weak, average, and strong resumes (avoid inflating scores to 95+ unless truly exceptional).\n"
+            "3. Provide high-quality qualitative strengths, weaknesses, recommendations, and section feedback.\n"
+            "4. Return ONLY a valid JSON object matching the ATSAnalysisResult schema, including integer scores (0-100) for ats_score, keyword_match_score, skills_match_score, experience_match_score, formatting_score, education_score, and structure_score."
         )
 
         user_prompt = (
@@ -567,14 +589,21 @@ class OpenAIService:
             raw_json_str = response.choices[0].message.content or "{}"
             parsed_data = self._extract_json(raw_json_str)
 
-            # Preserve canonical grounded scores to guarantee deterministic mathematical integrity
-            parsed_data["ats_score"] = deterministic_result.ats_score
-            parsed_data["keyword_match_score"] = deterministic_result.keyword_match_score
-            parsed_data["skills_match_score"] = deterministic_result.skills_match_score
-            parsed_data["experience_match_score"] = deterministic_result.experience_match_score
-            parsed_data["formatting_score"] = deterministic_result.formatting_score
-            parsed_data["education_score"] = deterministic_result.education_score
-            parsed_data["structure_score"] = deterministic_result.structure_score
+            # Use AI-evaluated scores when valid; fall back to deterministic scores only if missing
+            for score_key in (
+                "ats_score",
+                "keyword_match_score",
+                "skills_match_score",
+                "experience_match_score",
+                "formatting_score",
+                "education_score",
+                "structure_score",
+            ):
+                val = parsed_data.get(score_key)
+                if not isinstance(val, (int, float)) or not (0 <= val <= 100):
+                    parsed_data[score_key] = getattr(deterministic_result, score_key)
+                else:
+                    parsed_data[score_key] = int(round(val))
             
             if not parsed_data.get("matched_keywords"):
                 parsed_data["matched_keywords"] = deterministic_result.matched_keywords
@@ -623,7 +652,12 @@ class OpenAIService:
                 ]
             )
             raw_json_str = response.choices[0].message.content or "{}"
-            return self._extract_json(raw_json_str)
+            data = self._extract_json(raw_json_str)
+            if not isinstance(data.get("summary"), str) or not data["summary"].strip():
+                data["summary"] = self._deterministic_optimize(resume_text, job_description)["summary"]
+            if not isinstance(data.get("optimized_bullets"), list) or not data["optimized_bullets"]:
+                data["optimized_bullets"] = self._deterministic_optimize(resume_text, job_description)["optimized_bullets"]
+            return data
         except Exception as e:
             print(f"[ATS_OPTIMIZE] AI API error: {e}. Falling back to factual resume optimization.")
             return self._deterministic_optimize(resume_text, job_description)

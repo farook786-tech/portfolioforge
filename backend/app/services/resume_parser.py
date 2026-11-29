@@ -186,61 +186,36 @@ def parse_pdf(file_bytes: bytes) -> Tuple[str, int, str]:
     """
     extracted_text = ""
     page_count = 0
-    method = "pdfplumber"
+    method = "pypdf"
 
-    # Attempt 1: pdfplumber across all pages with column-aware reading order
+    # Attempt 1: Fast pypdf extraction across all pages
     try:
-        with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-            page_count = len(pdf.pages)
-            pages_text = []
-            for i, page in enumerate(pdf.pages):
-                p_text = ""
-                # Check for two-column structure by examining words distribution
-                try:
-                    words = page.extract_words()
-                    if words and len(words) > 20:
-                        mid_x = page.width / 2.0
-                        left_words = [w for w in words if w['x0'] < mid_x and w['x1'] < mid_x + 30]
-                        right_words = [w for w in words if w['x0'] >= mid_x - 30]
-                        # If substantial content exists in both distinct columns
-                        if len(left_words) > 15 and len(right_words) > 15:
-                            # Extract using vertical column bounding boxes to prevent interleaving
-                            left_bbox = (0, 0, mid_x, page.height)
-                            right_bbox = (mid_x, 0, page.width, page.height)
-                            left_crop = page.crop(left_bbox)
-                            right_crop = page.crop(right_bbox)
-                            l_text = left_crop.extract_text(layout=False) or ""
-                            r_text = right_crop.extract_text(layout=False) or ""
-                            if l_text.strip() and r_text.strip():
-                                p_text = f"{l_text.strip()}\n\n{r_text.strip()}"
-                except Exception:
-                    p_text = ""
-
-                if not p_text:
-                    p_text = page.extract_text(layout=True) or page.extract_text() or ""
-
-                if p_text and p_text.strip():
-                    pages_text.append(p_text.strip())
-
-            if pages_text:
-                extracted_text = "\n\n".join(pages_text)
+        reader = pypdf.PdfReader(io.BytesIO(file_bytes))
+        page_count = len(reader.pages)
+        pages_text = []
+        for page in reader.pages:
+            p_text = page.extract_text() or ""
+            if p_text.strip():
+                pages_text.append(p_text.strip())
+        if pages_text:
+            extracted_text = "\n\n".join(pages_text)
     except Exception as e:
-        print(f"[RESUME_PARSE] pdfplumber failed: {e}. Trying pypdf fallback...")
+        print(f"[RESUME_PARSE] pypdf failed: {e}. Trying pdfplumber fallback...")
         extracted_text = ""
 
-    # Attempt 2: pypdf fallback across all pages
+    # Attempt 2: pdfplumber fallback if pypdf yielded insufficient text
     if len(extracted_text.strip()) < 40:
         try:
-            reader = pypdf.PdfReader(io.BytesIO(file_bytes))
-            page_count = len(reader.pages)
-            pages_text = []
-            for i, page in enumerate(reader.pages):
-                p_text = page.extract_text()
-                if p_text and p_text.strip():
-                    pages_text.append(p_text.strip())
-            if pages_text:
-                extracted_text = "\n\n".join(pages_text)
-                method = "pypdf"
+            with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+                page_count = len(pdf.pages)
+                pages_text = []
+                for page in pdf.pages:
+                    p_text = page.extract_text() or ""
+                    if p_text.strip():
+                        pages_text.append(p_text.strip())
+                if pages_text:
+                    extracted_text = "\n\n".join(pages_text)
+                    method = "pdfplumber"
         except Exception as e:
             raise ResumeParseException(f"Failed to extract text from PDF: {str(e)}")
 
